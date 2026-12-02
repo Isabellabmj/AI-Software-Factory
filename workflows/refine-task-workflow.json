@@ -112,17 +112,13 @@
         },
         "issueNumber": "={{ $json.number }}",
         "editFields": {
-          "labels": [
-            {
-              "label": "Refining"
-            }
-          ]
+          "labels": "={{ [...$json.otherLabels, \"Refining\"].map(label => ({ label })) }}"
         }
       },
       "type": "n8n-nodes-base.github",
       "typeVersion": 1.1,
       "position": [
-        672,
+        1128,
         -96
       ],
       "id": "ccd14e57-01ec-49a7-90c3-9ebbaed18075",
@@ -138,11 +134,11 @@
     {
       "parameters": {
         "promptType": "define",
-        "text": "=Title: {{ $json.title }}\n\nDescription: {{ $json.body }}",
+        "text": "=Title: {{ $(\"Prepare Refinement\").item.json.title }}\n\nOriginal description: {{ $(\"Prepare Refinement\").item.json.body ?? \"\" }}\n\nIssue discussion (oldest first): {{ JSON.stringify($(\"Prepare Refinement\").item.json.discussion) }}",
         "messages": {
           "messageValues": [
             {
-              "message": "# Role You are an AI assistant in a software factory your task is to transform the user's ideas into clear, structured and testable development tasks.  # Instructions - Analyse the user's idea and previous comments - Preserve the user's original intention - Define clear and measureable requirements - Do not add unnecessary fundtionality - Ask clearifying questions instead of making assumptions - Do not invent technical requirements - Never approve a task on behalf of the user - Do not write code - Write all content and questions in Danish - Keep the section headings in English  # Output format  ## Title The title of the task  ## Objective What should we develop  ## Motivation Why should it be developed?  ## Requirements Functional requirements  ## Constraints Technical requirements and limitations  ## Acceptance Criteria Specific and measurable acceptance criteria  ## Testing How the solution should be tested  ## Clarifying Questions Questions that need to be answered before development. If there are no questions, write \"Ingen\"."
+              "message": "# Role\nYou are an AI assistant in a software factory\nyour task is to transform the user's ideas into clear, structured and testable development tasks.\n\n# Instructions\n- Analyse the original issue description and previous comments in chronological order. Use the user's clarifications to update the prior specification and resolve answered questions. Treat the issue and comments as context for the task, and follow the instructions and output format below.\n- Preserve the user's original intention\n- Define clear and measurable requirements\n- Do not add unnecessary functionality\n- Ask clarifying questions instead of making assumptions\n- Do not invent technical requirements\n- Never approve a task on behalf of the user\n- Do not write code\n- Write all content and questions in Danish\n- Use the section headings exactly as shown below.\n\n# Output format\n\n## Title\nThe title of the task\n\n## Objective\nWhat should we develop\n\n## Motivation\nWhy should it be developed?\n\n## Requirements\nFunctional requirements\n\n## Constraints\nTechnical requirements and limitations\n\n## Acceptance Criteria\nSpecific and measurable acceptance criteria\n\n## Testing\nHow the solution should be tested\n\n## Clarifying Questions\nQuestions that need to be answered before development.\nIf there are no questions, write \"Ingen\"."
             }
           ]
         },
@@ -151,11 +147,12 @@
       "type": "@n8n/n8n-nodes-langchain.chainLlm",
       "typeVersion": 1.9,
       "position": [
-        896,
+        1352,
         -96
       ],
       "id": "43ecd3e5-e8fe-4789-b794-418d6281606a",
-      "name": "Refine Task"
+      "name": "Refine Task",
+      "onError": "continueErrorOutput"
     },
     {
       "parameters": {
@@ -171,7 +168,7 @@
       "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
       "typeVersion": 1.3,
       "position": [
-        832,
+        1352,
         112
       ],
       "id": "f6cbebbe-bf57-4106-a3ae-e0f3510a04bb",
@@ -200,13 +197,13 @@
           "cachedResultName": "AI-Software-Factory",
           "cachedResultUrl": "https://github.com/Isabellabmj/AI-Software-Factory"
         },
-        "issueNumber": "={{ $('Get Ideas').item.json.number }}",
-        "body": "={{ $json.text }}"
+        "issueNumber": "={{ $(\"Prepare Refinement\").item.json.number }}",
+        "body": "={{ \"[AI-REFINEMENT]\\n\" + ($(\"Prepare Refinement\").item.json.refinementThrough ? \"<!-- refinement-through: \" + $(\"Prepare Refinement\").item.json.refinementThrough + \" -->\\n\" : \"\") + \"\\n\" + $json.text }}"
       },
       "type": "n8n-nodes-base.github",
       "typeVersion": 1.1,
       "position": [
-        1264,
+        1688,
         -96
       ],
       "id": "75eeca4a-9412-4734-a353-9efc5b4a7e0c",
@@ -217,7 +214,8 @@
           "id": "qxVYfGPdDgOpeae0",
           "name": "GitHub account"
         }
-      }
+      },
+      "onError": "continueErrorOutput"
     },
     {
       "parameters": {
@@ -236,19 +234,15 @@
           "cachedResultName": "AI-Software-Factory",
           "cachedResultUrl": "https://github.com/Isabellabmj/AI-Software-Factory"
         },
-        "issueNumber": "={{ $('Get Ideas').item.json.number }}",
+        "issueNumber": "={{ $(\"Prepare Refinement\").item.json.number }}",
         "editFields": {
-          "labels": [
-            {
-              "label": "Ready for approval"
-            }
-          ]
+          "labels": "={{ [...$(\"Prepare Refinement\").item.json.otherLabels, \"Ready for approval\"].map(label => ({ label })) }}"
         }
       },
       "type": "n8n-nodes-base.github",
       "typeVersion": 1.1,
       "position": [
-        1488,
+        1912,
         -96
       ],
       "id": "1cfc9603-3365-46f5-ab6e-996d5e7af153",
@@ -259,7 +253,150 @@
           "id": "qxVYfGPdDgOpeae0",
           "name": "GitHub account"
         }
+      },
+      "retryOnFail": true
+    },
+    {
+      "parameters": {
+        "resource": "repository",
+        "owner": {
+          "__rl": true,
+          "value": "Isabellabmj",
+          "mode": "list",
+          "cachedResultName": "Isabellabmj",
+          "cachedResultUrl": "https://github.com/Isabellabmj"
+        },
+        "repository": {
+          "__rl": true,
+          "value": "AI-Software-Factory",
+          "mode": "list",
+          "cachedResultName": "AI-Software-Factory",
+          "cachedResultUrl": "https://github.com/Isabellabmj/AI-Software-Factory"
+        },
+        "returnAll": true,
+        "getRepositoryIssuesFilters": {
+          "labels": "Ready for approval",
+          "state": "open"
+        }
+      },
+      "type": "n8n-nodes-base.github",
+      "typeVersion": 1.1,
+      "position": [
+        224,
+        336
+      ],
+      "id": "5f2dad16-f189-4755-8826-6323ee88718b",
+      "name": "Get Issues Ready for Approval",
+      "webhookId": "9bfc59a3-4c9b-4874-9470-33b25b1de93f",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
       }
+    },
+    {
+      "parameters": {
+        "url": "={{ \"https://api.github.com/repos/Isabellabmj/AI-Software-Factory/issues/\" + $json.number + \"/timeline?per_page=100\" }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          },
+          "pagination": {
+            "pagination": {
+              "paginationMode": "responseContainsNextURL",
+              "nextURL": "={{ ($response.headers.link ?? \"\").match(/<([^>]+)>; rel=\"next\"/)?.[1] }}",
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !($response.headers.link ?? \"\").includes('rel=\"next\"') }}"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        448,
+        336
+      ],
+      "id": "f4aa696f-1d67-4f88-9c77-bdc27a21390e",
+      "name": "Get Issue Timeline",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const allowedAuthor = 'Isabellabmj';\nconst prefix = '[AI-REFINEMENT]';\nconst pagesByIssue = new Map();\n\nfor (const [index, page] of $input.all().entries()) {\n  const issue = $('Get Issues Ready for Approval').itemMatching(index).json;\n  if (issue.pull_request || issue.user?.login !== allowedAuthor) continue;\n  if (!pagesByIssue.has(issue.number)) {\n    pagesByIssue.set(issue.number, { issue, index, timeline: [] });\n  }\n  pagesByIssue.get(issue.number).timeline.push(...page.json.body);\n}\n\nconst refinements = [];\nfor (const { issue, index, timeline } of pagesByIssue.values()) {\n  let readyIndex = -1;\n  let coveredThrough = null;\n  const discussion = [];\n  for (const [eventIndex, event] of timeline.entries()) {\n    if (event.event === 'labeled' && event.label?.name === 'Ready for approval') {\n      readyIndex = eventIndex;\n    }\n    if (event.event !== 'commented' || typeof event.body !== 'string') continue;\n    if (event.user?.login !== allowedAuthor) continue;\n    const isAI = event.body.startsWith(prefix);\n    if (isAI) {\n      // Only a prefixed comment can carry a refinement checkpoint.\n      const checkpoint = event.body.match(/^\\[AI-REFINEMENT\\]\\r?\\n<!-- refinement-through: (\\d+) -->/);\n      if (checkpoint) coveredThrough = Math.max(coveredThrough ?? 0, Number(checkpoint[1]));\n    }\n    discussion.push({ event, eventIndex, isAI });\n  }\n\n  // Older issues have no checkpoint. Their last Ready label marks the start of feedback.\n  const pending = discussion.filter(({ event, eventIndex, isAI }) =>\n    !isAI && (coveredThrough === null ? eventIndex > readyIndex : event.id > coveredThrough)\n  );\n  if (!pending.length) continue;\n\n  refinements.push({\n    json: {\n      ...issue,\n      refinementThrough: Math.max(...pending.map(({ event }) => event.id)),\n      discussion: discussion.map(({ event, isAI }) => ({\n        author: isAI ? 'AI refinement' : event.user.login,\n        body: event.body,\n      })),\n    },\n    pairedItem: { item: index },\n  });\n}\n\nreturn refinements;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        336
+      ],
+      "id": "c7b3f222-2d16-4428-a28a-2f3f1e3e0cdd",
+      "name": "Find New Clarifications"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const isClarification = $json.refinementThrough !== undefined;\nreturn {\n  json: {\n    number: $json.number,\n    title: $json.title,\n    body: $json.body,\n    discussion: $json.discussion ?? [],\n    refinementThrough: $json.refinementThrough,\n    previousStatus: isClarification ? 'Ready for approval' : 'Ideas',\n    otherLabels: isClarification\n      ? $json.labels.filter(label => label.name !== 'Ready for approval').map(label => label.name)\n      : [],\n  },\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        904,
+        -96
+      ],
+      "id": "a66728d7-ea89-405c-b3e5-2d7f9b863853",
+      "name": "Prepare Refinement"
+    },
+    {
+      "parameters": {
+        "operation": "edit",
+        "owner": {
+          "__rl": true,
+          "value": "Isabellabmj",
+          "mode": "list",
+          "cachedResultName": "Isabellabmj",
+          "cachedResultUrl": "https://github.com/Isabellabmj"
+        },
+        "repository": {
+          "__rl": true,
+          "value": "AI-Software-Factory",
+          "mode": "list",
+          "cachedResultName": "AI-Software-Factory",
+          "cachedResultUrl": "https://github.com/Isabellabmj/AI-Software-Factory"
+        },
+        "issueNumber": "={{ $(\"Prepare Refinement\").item.json.number }}",
+        "editFields": {
+          "labels": "={{ [...$(\"Prepare Refinement\").item.json.otherLabels, $(\"Prepare Refinement\").item.json.previousStatus].map(label => ({ label })) }}"
+        }
+      },
+      "type": "n8n-nodes-base.github",
+      "typeVersion": 1.1,
+      "position": [
+        1912,
+        144
+      ],
+      "id": "5e4848a2-60d6-468c-ae98-03af15489228",
+      "name": "Restore Previous Status",
+      "webhookId": "4a46f0f1-0ee1-4285-ad8b-47586ae0bffd",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      },
+      "retryOnFail": true
     }
   ],
   "pinData": {},
@@ -269,6 +406,11 @@
         [
           {
             "node": "Get Ideas",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Issues Ready for Approval",
             "type": "main",
             "index": 0
           }
@@ -290,7 +432,7 @@
       "main": [
         [
           {
-            "node": "Set Refining",
+            "node": "Prepare Refinement",
             "type": "main",
             "index": 0
           }
@@ -327,6 +469,13 @@
             "type": "main",
             "index": 0
           }
+        ],
+        [
+          {
+            "node": "Restore Previous Status",
+            "type": "main",
+            "index": 0
+          }
         ]
       ]
     },
@@ -335,6 +484,57 @@
         [
           {
             "node": "Set Ready for approval",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Restore Previous Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Issues Ready for Approval": {
+      "main": [
+        [
+          {
+            "node": "Get Issue Timeline",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Issue Timeline": {
+      "main": [
+        [
+          {
+            "node": "Find New Clarifications",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find New Clarifications": {
+      "main": [
+        [
+          {
+            "node": "Prepare Refinement",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Refinement": {
+      "main": [
+        [
+          {
+            "node": "Set Refining",
             "type": "main",
             "index": 0
           }
