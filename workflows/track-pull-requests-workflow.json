@@ -1,0 +1,315 @@
+{
+  "name": "Track Pull Requests Workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        0
+      ],
+      "id": "19702934-d0ed-4c0f-b53a-478748fb7157",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "url": "https://api.github.com/repos/Isabellabmj/AI-Software-Factory/pulls?state=all&per_page=100",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          },
+          "pagination": {
+            "pagination": {
+              "paginationMode": "responseContainsNextURL",
+              "nextURL": "={{ ($response.headers.link ?? \"\").match(/<([^>]+)>; rel=\"next\"/)?.[1] }}",
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !($response.headers.link ?? \"\").includes('rel=\"next\"') }}"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        224,
+        0
+      ],
+      "id": "f96c2642-d535-4d5c-8435-0ca74aff056f",
+      "name": "Get Pull Requests",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const repository = 'isabellabmj/ai-software-factory';\nconst activityByIssue = new Map();\n\nfor (const [pageIndex, page] of $input.all().entries()) {\n  for (const pull of page.json.body) {\n    if (pull.head?.repo?.full_name?.toLowerCase() !== repository || pull.base?.ref !== 'main') continue;\n\n    const branch = /^issue-([1-9]\\d*)$/.exec(pull.head.ref);\n    if (!branch) continue;\n    const issueNumber = Number(branch[1]);\n    if (!Number.isSafeInteger(issueNumber)) continue;\n\n    let activity;\n    let activityAt;\n    if (pull.state === 'open') {\n      activity = 'opened';\n      activityAt = pull.created_at;\n    } else if (pull.state === 'closed' && pull.merged_at) {\n      activity = 'merged';\n      activityAt = pull.merged_at;\n    } else if (pull.state === 'closed' && pull.merged_at === null) {\n      activity = 'closed_without_merge';\n      activityAt = pull.closed_at;\n    }\n    const activityTime = Date.parse(activityAt);\n    if (!Number.isFinite(activityTime)) continue;\n\n    const current = activityByIssue.get(issueNumber)?.json;\n    if (current) {\n      const currentTime = Date.parse(current.activityAt);\n      if (activityTime < currentTime) continue;\n      if (activityTime === currentTime && pull.number <= current.pullRequestNumber) continue;\n    }\n\n    activityByIssue.set(issueNumber, {\n      json: { issueNumber, pullRequestNumber: pull.number, activity, activityAt },\n      pairedItem: { item: pageIndex },\n    });\n  }\n}\n\nreturn [...activityByIssue.values()];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        0
+      ],
+      "id": "a3e3f69c-918b-4fdc-ba2c-8c0ca430f5f9",
+      "name": "Select Pull Request Activity"
+    },
+    {
+      "parameters": {
+        "url": "={{ \"https://api.github.com/repos/Isabellabmj/AI-Software-Factory/issues/\" + $json.issueNumber }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json",
+              "neverError": true
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        672,
+        0
+      ],
+      "id": "a7bdba24-f8d1-4ebd-8765-a832c390554d",
+      "name": "Get Linked Issue",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "={{ \"https://api.github.com/repos/Isabellabmj/AI-Software-Factory/issues/\" + $(\"Select Pull Request Activity\").item.json.issueNumber + \"/events?per_page=100\" }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json",
+              "neverError": true
+            }
+          },
+          "pagination": {
+            "pagination": {
+              "paginationMode": "responseContainsNextURL",
+              "nextURL": "={{ ($response.headers.link ?? \"\").match(/<([^>]+)>; rel=\"next\"/)?.[1] }}",
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !($response.headers.link ?? \"\").includes('rel=\"next\"') }}"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        896,
+        0
+      ],
+      "id": "fdccf594-e91f-437a-9731-6c7eece60e92",
+      "name": "Get Issue Status History",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const byIssue = new Map();\n\nfor (const [index, page] of $input.all().entries()) {\n  const activity = $('Select Pull Request Activity').itemMatching(index).json;\n  if (!byIssue.has(activity.issueNumber)) {\n    const issueResponse = $('Get Linked Issue').itemMatching(index).json;\n    byIssue.set(activity.issueNumber, { activity, issueResponse, index, pages: [] });\n  }\n  byIssue.get(activity.issueNumber).pages.push(page.json);\n}\n\nconst statusLabels = ['Ideas', 'Refining', 'Ready for approval', 'Approved', 'Building', 'Your QA', 'Waiting for you', 'Stuck', 'Done'];\n\nfunction planChange(activity, issueResponse, pages) {\n  const { statusCode, body: issue } = issueResponse;\n  const result = { ...activity, shouldUpdate: false };\n\n  if (statusCode === 404 || (statusCode === 200 && issue.pull_request)) {\n    return { json: { ...result, decision: 'linked_issue_not_found' } };\n  }\n  if (statusCode !== 200) {\n    throw new Error('Could not read issue #' + activity.issueNumber + ' (HTTP ' + statusCode + ')');\n  }\n  if (issue.user?.login !== 'Isabellabmj') {\n    return { json: { ...result, decision: 'issue_author_not_allowed' } };\n  }\n\n  const labels = issue.labels.map(label => label.name);\n  const currentStatuses = labels.filter(label => statusLabels.includes(label));\n  const targetStatus = { opened: 'Your QA', merged: 'Done', closed_without_merge: 'Stuck' }[activity.activity];\n  const audit = { ...result, currentStatuses, targetStatus };\n\n  if (currentStatuses.length === 1 && currentStatuses[0] === targetStatus) {\n    return { json: { ...audit, decision: 'status_already_set' } };\n  }\n  if (activity.activity !== 'merged' && currentStatuses.includes('Done')) {\n    return { json: { ...audit, decision: 'issue_already_done' } };\n  }\n  let latestStatusAt = Date.parse(issue.created_at);\n  for (const page of pages) {\n    if (page.statusCode !== 200) {\n      throw new Error('Could not read status history for issue #' + activity.issueNumber + ' (HTTP ' + page.statusCode + ')');\n    }\n    for (const event of page.body) {\n      if ((event.event === 'labeled' || event.event === 'unlabeled') && statusLabels.includes(event.label?.name)) {\n        const eventTime = Date.parse(event.created_at);\n        if (Number.isFinite(eventTime) && (!Number.isFinite(latestStatusAt) || eventTime > latestStatusAt)) {\n          latestStatusAt = eventTime;\n        }\n      }\n    }\n  }\n\n  if (Date.parse(activity.activityAt) <= latestStatusAt) {\n    return { json: { ...audit, latestStatusAt: new Date(latestStatusAt).toISOString(), decision: 'historical_pr_activity' } };\n  }\n\n  if (activity.activity === 'opened' && !currentStatuses.includes('Building')) {\n    return { json: { ...audit, decision: 'issue_not_building' } };\n  }\n\n  return {\n    json: {\n      ...audit,\n      shouldUpdate: true,\n      decision: 'update_status',\n      labels: [...labels.filter(label => !statusLabels.includes(label)), targetStatus],\n    },\n  };\n}\n\nreturn [...byIssue.values()].map(({ activity, issueResponse, index, pages }) => ({\n  ...planChange(activity, issueResponse, pages),\n  pairedItem: { item: index },\n}));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        0
+      ],
+      "id": "1f7b27f6-f307-4d08-9386-70a31c07f752",
+      "name": "Plan Status Change"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "987d6157-0935-4d42-8a48-b95fea526394",
+              "leftValue": "={{ $json.shouldUpdate }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1344,
+        0
+      ],
+      "id": "608a7e79-bdd0-43a8-a653-f91b5886572a",
+      "name": "Needs Status Change"
+    },
+    {
+      "parameters": {
+        "operation": "edit",
+        "owner": {
+          "__rl": true,
+          "value": "Isabellabmj",
+          "mode": "list",
+          "cachedResultName": "Isabellabmj",
+          "cachedResultUrl": "https://github.com/Isabellabmj"
+        },
+        "repository": {
+          "__rl": true,
+          "value": "AI-Software-Factory",
+          "mode": "list",
+          "cachedResultName": "AI-Software-Factory",
+          "cachedResultUrl": "https://github.com/Isabellabmj/AI-Software-Factory"
+        },
+        "issueNumber": "={{ $json.issueNumber }}",
+        "editFields": {
+          "labels": "={{ $json.labels.map(label => ({ label })) }}"
+        }
+      },
+      "type": "n8n-nodes-base.github",
+      "typeVersion": 1.1,
+      "position": [
+        1568,
+        0
+      ],
+      "id": "da935cbb-3d95-4866-8d3f-4b930202bbb9",
+      "name": "Update Issue Status",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Get Pull Requests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Pull Requests": {
+      "main": [
+        [
+          {
+            "node": "Select Pull Request Activity",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select Pull Request Activity": {
+      "main": [
+        [
+          {
+            "node": "Get Linked Issue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Linked Issue": {
+      "main": [
+        [
+          {
+            "node": "Get Issue Status History",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Issue Status History": {
+      "main": [
+        [
+          {
+            "node": "Plan Status Change",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan Status Change": {
+      "main": [
+        [
+          {
+            "node": "Needs Status Change",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs Status Change": {
+      "main": [
+        [
+          {
+            "node": "Update Issue Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "saveDataSuccessExecution": "all",
+    "saveDataErrorExecution": "all"
+  },
+  "tags": []
+}
