@@ -1,6 +1,6 @@
 # Specification Template
 
-## Titel
+## Title
 Opgavens titel
 
 ## Objective
