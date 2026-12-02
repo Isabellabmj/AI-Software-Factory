@@ -1,0 +1,308 @@
+{
+  "name": "Start Task Workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        0
+      ],
+      "id": "595472c4-d334-4916-ac20-987bf15a0383",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "resource": "repository",
+        "owner": {
+          "__rl": true,
+          "value": "Isabellabmj",
+          "mode": "list",
+          "cachedResultName": "Isabellabmj",
+          "cachedResultUrl": "https://github.com/Isabellabmj"
+        },
+        "repository": {
+          "__rl": true,
+          "value": "AI-Software-Factory",
+          "mode": "list",
+          "cachedResultName": "AI-Software-Factory",
+          "cachedResultUrl": "https://github.com/Isabellabmj/AI-Software-Factory"
+        },
+        "returnAll": true,
+        "getRepositoryIssuesFilters": {
+          "labels": "Approved",
+          "state": "open"
+        }
+      },
+      "type": "n8n-nodes-base.github",
+      "typeVersion": 1.1,
+      "position": [
+        224,
+        0
+      ],
+      "id": "7979d1db-360c-49d8-a689-9e9753c642d7",
+      "name": "Get Approved Tasks",
+      "webhookId": "090b3324-8717-4c5f-8803-f86808bc1ebc",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "47874211-e73b-4f07-8a50-d0891f6a93c6",
+              "leftValue": "={{ $json.user.login }}",
+              "rightValue": "Isabellabmj",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        448,
+        0
+      ],
+      "id": "e893cc90-eea3-4f3d-93ba-214607594b91",
+      "name": "Validate Author"
+    },
+    {
+      "parameters": {
+        "resource": "repository",
+        "owner": {
+          "__rl": true,
+          "value": "Isabellabmj",
+          "mode": "list",
+          "cachedResultName": "Isabellabmj",
+          "cachedResultUrl": "https://github.com/Isabellabmj"
+        },
+        "repository": {
+          "__rl": true,
+          "value": "AI-Software-Factory",
+          "mode": "list",
+          "cachedResultName": "AI-Software-Factory",
+          "cachedResultUrl": "https://github.com/Isabellabmj/AI-Software-Factory"
+        },
+        "returnAll": true,
+        "getRepositoryIssuesFilters": {
+          "labels": "Building",
+          "state": "open"
+        }
+      },
+      "type": "n8n-nodes-base.github",
+      "typeVersion": 1.1,
+      "position": [
+        672,
+        -96
+      ],
+      "id": "0b2500f5-dde6-4197-a0de-b8c97901e0c8",
+      "name": "Check Building Tasks",
+      "webhookId": "854dd6da-96a3-42a3-a02c-e1511164af85",
+      "alwaysOutputData": true,
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "149d3391-a321-4d7f-9eac-dc04d4aa8aec",
+              "leftValue": "={{ Object.keys($json).length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        896,
+        -96
+      ],
+      "id": "6d857dcf-789f-42cf-b58c-ad46056729e6",
+      "name": "Is Factory Available"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Hent opgaverne fra Validate Author\nconst tasks = $('Validate Author').all(0);\n\n// Sortér opgaverne efter issue-nummer\ntasks.sort((a, b) => a.json.number - b.json.number);\n\n// Returnér kun den første opgave\nreturn tasks.slice(0, 1);"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        -128
+      ],
+      "id": "8f175b02-e02f-4eb8-a1ab-2f85b423750e",
+      "name": "Select Task"
+    },
+    {
+      "parameters": {
+        "operation": "edit",
+        "owner": {
+          "__rl": true,
+          "value": "Isabellabmj",
+          "mode": "list",
+          "cachedResultName": "Isabellabmj",
+          "cachedResultUrl": "https://github.com/Isabellabmj"
+        },
+        "repository": {
+          "__rl": true,
+          "value": "AI-Software-Factory",
+          "mode": "list",
+          "cachedResultName": "AI-Software-Factory",
+          "cachedResultUrl": "https://github.com/Isabellabmj/AI-Software-Factory"
+        },
+        "issueNumber": "={{ $json.number }}",
+        "editFields": {
+          "labels": [
+            {
+              "label": "Building"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.github",
+      "typeVersion": 1.1,
+      "position": [
+        1344,
+        -128
+      ],
+      "id": "b54235a3-4816-4f4a-b875-cfdf33badd04",
+      "name": "Set Building",
+      "webhookId": "15b83faf-3260-4aeb-a981-1677e621eb7a",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Get Approved Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Approved Tasks": {
+      "main": [
+        [
+          {
+            "node": "Validate Author",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Author": {
+      "main": [
+        [
+          {
+            "node": "Check Building Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Building Tasks": {
+      "main": [
+        [
+          {
+            "node": "Is Factory Available",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Factory Available": {
+      "main": [
+        [
+          {
+            "node": "Select Task",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select Task": {
+      "main": [
+        [
+          {
+            "node": "Set Building",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "7dd5c1a0-06b6-4f2a-833d-84d85f7cc55c",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "d06d9bb05728dfe923fddf1a8ae4febda352b0dd4d377fa2fb8312600e8bde79"
+  },
+  "nodeGroups": [],
+  "id": "7ELY3OkubQKhZK1m",
+  "tags": []
+}
