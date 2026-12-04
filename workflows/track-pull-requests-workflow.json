@@ -15,7 +15,7 @@
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.4,
       "position": [
-        0,
+        -448,
         0
       ],
       "id": "19702934-d0ed-4c0f-b53a-478748fb7157",
@@ -23,7 +23,114 @@
     },
     {
       "parameters": {
-        "url": "https://api.github.com/repos/Isabellabmj/AI-Software-Factory/pulls?state=all&per_page=100",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "factoryTaskLock1",
+          "mode": "list",
+          "cachedResultName": "Task Lock Workflow"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "operation": "acquire",
+            "owner": "={{ String($execution.id) }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "operation",
+              "displayName": "operation",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "owner",
+              "displayName": "owner",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        -224,
+        0
+      ],
+      "id": "827799e7-7015-4082-b6c0-4d71f0c173fb",
+      "name": "Acquire Task Lock"
+    },
+    {
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "factoryTaskLock1",
+          "mode": "list",
+          "cachedResultName": "Task Lock Workflow"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "operation": "release",
+            "owner": "={{ String($execution.id) }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "operation",
+              "displayName": "operation",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "owner",
+              "displayName": "owner",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        224
+      ],
+      "id": "a62d6cb6-f4d2-4883-8d15-de0021d6d96f",
+      "name": "Release Task Lock",
+      "notes": "Keep this branch below the task branches. With execution order v1 it runs after all task work, including branches that return no items."
+    },
+    {
+      "parameters": {
+        "url": "={{ $(\"Acquire Task Lock\").first().json.owner === String($execution.id) ? (\"https://api.github.com/repos/Isabellabmj/AI-Software-Factory/pulls?state=all&per_page=100\") : (() => { throw new Error(\"Run the workflow from its trigger to acquire the task lock\"); })() }}",
         "authentication": "predefinedCredentialType",
         "nodeCredentialType": "githubApi",
         "options": {
@@ -73,7 +180,7 @@
     },
     {
       "parameters": {
-        "url": "={{ \"https://api.github.com/repos/Isabellabmj/AI-Software-Factory/issues/\" + $json.issueNumber }}",
+        "url": "={{ $(\"Acquire Task Lock\").first().json.owner === String($execution.id) ? (\"https://api.github.com/repos/Isabellabmj/AI-Software-Factory/issues/\" + $json.issueNumber) : (() => { throw new Error(\"Run the workflow from its trigger to acquire the task lock\"); })() }}",
         "authentication": "predefinedCredentialType",
         "nodeCredentialType": "githubApi",
         "options": {
@@ -103,7 +210,7 @@
     },
     {
       "parameters": {
-        "url": "={{ \"https://api.github.com/repos/Isabellabmj/AI-Software-Factory/issues/\" + $(\"Select Pull Request Activity\").item.json.issueNumber + \"/events?per_page=100\" }}",
+        "url": "={{ $(\"Acquire Task Lock\").first().json.owner === String($execution.id) ? (\"https://api.github.com/repos/Isabellabmj/AI-Software-Factory/issues/\" + $(\"Select Pull Request Activity\").item.json.issueNumber + \"/events?per_page=100\") : (() => { throw new Error(\"Run the workflow from its trigger to acquire the task lock\"); })() }}",
         "authentication": "predefinedCredentialType",
         "nodeCredentialType": "githubApi",
         "options": {
@@ -191,7 +298,7 @@
         "operation": "edit",
         "owner": {
           "__rl": true,
-          "value": "Isabellabmj",
+          "value": "={{ $(\"Acquire Task Lock\").first().json.owner === String($execution.id) ? (\"Isabellabmj\") : (() => { throw new Error(\"Run the workflow from its trigger to acquire the task lock\"); })() }}",
           "mode": "list",
           "cachedResultName": "Isabellabmj",
           "cachedResultUrl": "https://github.com/Isabellabmj"
@@ -230,7 +337,7 @@
       "main": [
         [
           {
-            "node": "Get Pull Requests",
+            "node": "Acquire Task Lock",
             "type": "main",
             "index": 0
           }
@@ -302,6 +409,22 @@
           }
         ]
       ]
+    },
+    "Acquire Task Lock": {
+      "main": [
+        [
+          {
+            "node": "Get Pull Requests",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Release Task Lock",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "active": false,
@@ -309,7 +432,8 @@
     "executionOrder": "v1",
     "binaryMode": "separate",
     "saveDataSuccessExecution": "all",
-    "saveDataErrorExecution": "all"
+    "saveDataErrorExecution": "all",
+    "errorWorkflow": "factoryLockErr01"
   },
   "tags": []
 }

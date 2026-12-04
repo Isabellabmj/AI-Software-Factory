@@ -15,7 +15,7 @@
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.4,
       "position": [
-        0,
+        -448,
         0
       ],
       "id": "595472c4-d334-4916-ac20-987bf15a0383",
@@ -23,10 +23,117 @@
     },
     {
       "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "factoryTaskLock1",
+          "mode": "list",
+          "cachedResultName": "Task Lock Workflow"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "operation": "acquire",
+            "owner": "={{ String($execution.id) }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "operation",
+              "displayName": "operation",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "owner",
+              "displayName": "owner",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        -224,
+        0
+      ],
+      "id": "6100ace4-4f0c-4e31-96f1-12a41ec5bd01",
+      "name": "Acquire Task Lock"
+    },
+    {
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "factoryTaskLock1",
+          "mode": "list",
+          "cachedResultName": "Task Lock Workflow"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "operation": "release",
+            "owner": "={{ String($execution.id) }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "operation",
+              "displayName": "operation",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "owner",
+              "displayName": "owner",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        224
+      ],
+      "id": "58d24b11-d4fe-45bc-9f28-b0bfe680183d",
+      "name": "Release Task Lock",
+      "notes": "Keep this branch below the task branches. With execution order v1 it runs after all task work, including branches that return no items."
+    },
+    {
+      "parameters": {
         "resource": "repository",
         "owner": {
           "__rl": true,
-          "value": "Isabellabmj",
+          "value": "={{ $(\"Acquire Task Lock\").first().json.owner === String($execution.id) ? (\"Isabellabmj\") : (() => { throw new Error(\"Run the workflow from its trigger to acquire the task lock\"); })() }}",
           "mode": "list",
           "cachedResultName": "Isabellabmj",
           "cachedResultUrl": "https://github.com/Isabellabmj"
@@ -99,7 +206,7 @@
         "resource": "repository",
         "owner": {
           "__rl": true,
-          "value": "Isabellabmj",
+          "value": "={{ $(\"Acquire Task Lock\").first().json.owner === String($execution.id) ? (\"Isabellabmj\") : (() => { throw new Error(\"Run the workflow from its trigger to acquire the task lock\"); })() }}",
           "mode": "list",
           "cachedResultName": "Isabellabmj",
           "cachedResultUrl": "https://github.com/Isabellabmj"
@@ -125,6 +232,7 @@
       ],
       "id": "0b2500f5-dde6-4197-a0de-b8c97901e0c8",
       "name": "Check Building Tasks",
+      "executeOnce": true,
       "webhookId": "854dd6da-96a3-42a3-a02c-e1511164af85",
       "alwaysOutputData": true,
       "credentials": {
@@ -185,7 +293,7 @@
         "operation": "edit",
         "owner": {
           "__rl": true,
-          "value": "Isabellabmj",
+          "value": "={{ $(\"Acquire Task Lock\").first().json.owner === String($execution.id) ? (\"Isabellabmj\") : (() => { throw new Error(\"Run the workflow from its trigger to acquire the task lock\"); })() }}",
           "mode": "list",
           "cachedResultName": "Isabellabmj",
           "cachedResultUrl": "https://github.com/Isabellabmj"
@@ -229,7 +337,7 @@
       "main": [
         [
           {
-            "node": "Get Approved Tasks",
+            "node": "Acquire Task Lock",
             "type": "main",
             "index": 0
           }
@@ -290,12 +398,31 @@
           }
         ]
       ]
+    },
+    "Acquire Task Lock": {
+      "main": [
+        [
+          {
+            "node": "Get Approved Tasks",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Release Task Lock",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "active": false,
   "settings": {
     "executionOrder": "v1",
-    "binaryMode": "separate"
+    "binaryMode": "separate",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "errorWorkflow": "factoryLockErr01"
   },
   "versionId": "7dd5c1a0-06b6-4f2a-833d-84d85f7cc55c",
   "meta": {

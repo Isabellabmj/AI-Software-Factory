@@ -1,0 +1,115 @@
+{
+  "name": "Task Lock Error Workflow",
+  "nodes": [
+    {
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "parameters": {},
+      "id": "c662aecb-2150-40fb-9b93-6d9747c9eed1",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Identify Failed Lock Owner",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const id = $input.first().json.execution?.id;\nconst owner = typeof id === 'string' || Number.isSafeInteger(id) ? String(id) : '';\n// Trigger failures can lack an ID. Use the failed execution ID even when retryOf is present.\nreturn /^\\d+$/.test(owner) ? [{ json: { owner } }] : [];"
+      },
+      "id": "88006fa4-8fab-4d46-b3fc-4ca8e1e18f07",
+      "position": [
+        224,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "factoryTaskLock1",
+          "mode": "list",
+          "cachedResultName": "Task Lock Workflow"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "operation": "release",
+            "owner": "={{ $json.owner }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "operation",
+              "displayName": "operation",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "owner",
+              "displayName": "owner",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        448,
+        0
+      ],
+      "id": "43ad5234-4e3f-4493-a839-dff27a822c85",
+      "name": "Release Failed Execution Lock"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Identify Failed Lock Owner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Identify Failed Lock Owner": {
+      "main": [
+        [
+          {
+            "node": "Release Failed Execution Lock",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  },
+  "id": "factoryLockErr01",
+  "tags": []
+}
