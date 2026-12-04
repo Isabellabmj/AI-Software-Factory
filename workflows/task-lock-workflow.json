@@ -1,0 +1,398 @@
+{
+  "name": "Task Lock Workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "operation"
+            },
+            {
+              "name": "owner"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "ace199c9-90a1-4e79-8ad1-30d7362d92b4",
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "jsCode": "const { operation, owner } = $input.first().json;\nif (!['acquire', 'release'].includes(operation) || typeof owner !== 'string' || !/^\\d+$/.test(owner)) {\n  throw new Error('Task lock requires an operation and a parent execution ID');\n}\nreturn [{ json: { operation, owner } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "id": "02345b9a-47fd-4c77-9a4a-f0164d3494e3",
+      "name": "Validate Lock Request"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "0b6b50bb-c8b2-4686-a192-0634fd2fd56e",
+              "leftValue": "={{ $json.operation }}",
+              "rightValue": "release",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        440,
+        0
+      ],
+      "id": "b906e9e5-b47c-4e04-ba31-53ef45035b76",
+      "name": "Is Release"
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "value": "factory_task_lock",
+          "mode": "name"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "1"
+            },
+            {
+              "keyName": "owner",
+              "condition": "eq",
+              "keyValue": "={{ $(\"Validate Lock Request\").first().json.owner }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "owner": "unlocked"
+          }
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        660,
+        -220
+      ],
+      "id": "d4cfa2ca-bf77-4293-8451-d34e2fa8523e",
+      "name": "Clear Task Lock"
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "factory_task_lock",
+          "mode": "name"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "1"
+            }
+          ]
+        },
+        "returnAll": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        660,
+        0
+      ],
+      "id": "9de2aeb0-06d6-42ee-ae54-57585364a0e9",
+      "name": "Read Task Lock",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const { id, owner } = $input.first().json;\nif (id !== 1 || typeof owner !== 'string' || (owner !== 'unlocked' && !/^\\d+$/.test(owner))) {\n  throw new Error('Task lock row 1 is missing or invalid');\n}\nreturn [{ json: { owner } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ],
+      "id": "776558c1-b19e-46a3-ace1-18bf82998267",
+      "name": "Validate Task Lock Row"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "ccde9188-e3b5-4733-b48c-884901071086",
+              "leftValue": "={{ $json.owner }}",
+              "rightValue": "unlocked",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1100,
+        0
+      ],
+      "id": "d687cd8b-4452-46f5-9b6b-1efd1491ff73",
+      "name": "Is Lock Free"
+    },
+    {
+      "parameters": {
+        "resource": "execution",
+        "operation": "get",
+        "executionId": "={{ $json.owner }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.n8n",
+      "typeVersion": 1,
+      "position": [
+        1100,
+        220
+      ],
+      "id": "d49326e6-ca7d-473e-91f1-b018f0008d77",
+      "name": "Read Lock Owner Execution"
+    },
+    {
+      "parameters": {
+        "jsCode": "const { id, status } = $input.first().json;\nconst observedOwner = $('Read Task Lock').first().json.owner;\nif (String(id) !== observedOwner) throw new Error('n8n returned an unexpected lock owner execution');\nif (!['success', 'error', 'canceled', 'crashed'].includes(status)) return [];\nreturn [{ json: { owner: observedOwner } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        220
+      ],
+      "id": "26cd5210-87d6-4af8-a5d8-90c9c06cd4ef",
+      "name": "Confirm Lock Owner Stopped"
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "value": "factory_task_lock",
+          "mode": "name"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "1"
+            },
+            {
+              "keyName": "owner",
+              "condition": "eq",
+              "keyValue": "={{ $(\"Read Task Lock\").first().json.owner }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "owner": "={{ $(\"Validate Lock Request\").first().json.owner }}"
+          }
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        1540,
+        0
+      ],
+      "id": "67124950-0223-453c-b9a7-b2ab74b043f1",
+      "name": "Claim Task Lock"
+    },
+    {
+      "parameters": {
+        "jsCode": "const owner = $('Validate Lock Request').first().json.owner;\nconst { id, owner: claimedOwner } = $input.first().json;\nreturn id === 1 && claimedOwner === owner ? [{ json: { owner } }] : [];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        0
+      ],
+      "id": "f53f2959-8e44-47cf-a9e4-f552c03bc87c",
+      "name": "Confirm Lock Acquired"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Validate Lock Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Lock Request": {
+      "main": [
+        [
+          {
+            "node": "Is Release",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Release": {
+      "main": [
+        [
+          {
+            "node": "Clear Task Lock",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Read Task Lock",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Task Lock": {
+      "main": [
+        [
+          {
+            "node": "Validate Task Lock Row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Task Lock Row": {
+      "main": [
+        [
+          {
+            "node": "Is Lock Free",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Lock Free": {
+      "main": [
+        [
+          {
+            "node": "Claim Task Lock",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Read Lock Owner Execution",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Lock Owner Execution": {
+      "main": [
+        [
+          {
+            "node": "Confirm Lock Owner Stopped",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Confirm Lock Owner Stopped": {
+      "main": [
+        [
+          {
+            "node": "Claim Task Lock",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim Task Lock": {
+      "main": [
+        [
+          {
+            "node": "Confirm Lock Acquired",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "id": "factoryTaskLock1",
+  "tags": []
+}
