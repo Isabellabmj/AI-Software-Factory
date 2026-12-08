@@ -1,0 +1,2719 @@
+{
+  "name": "Collect Results Workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        0
+      ],
+      "id": "611c843d-4bb5-41b8-ab89-02c0363b9d4d",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "factoryTaskLock1",
+          "mode": "list",
+          "cachedResultName": "Task Lock Workflow"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "operation": "acquire",
+            "owner": "={{ String($execution.id) }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "operation",
+              "displayName": "operation",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "owner",
+              "displayName": "owner",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        220,
+        0
+      ],
+      "id": "214f772a-a335-4b8e-ac52-f4698d554ba4",
+      "name": "Acquire Task Lock"
+    },
+    {
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "factoryTaskLock1",
+          "mode": "list",
+          "cachedResultName": "Task Lock Workflow"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "operation": "release",
+            "owner": "={{ String($execution.id) }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "operation",
+              "displayName": "operation",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "owner",
+              "displayName": "owner",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        440,
+        1300
+      ],
+      "id": "952d9fe8-c98d-4bbd-9fa6-cef4d99051e3",
+      "name": "Release Task Lock",
+      "notes": "Keep this branch below the task branches. With execution order v1 it runs after all task work, including branches that return no items."
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "factory_runner_tasks",
+          "mode": "name"
+        },
+        "returnAll": true
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        440,
+        0
+      ],
+      "id": "7463d70f-0725-43b4-8175-8c8a371fb4cd",
+      "name": "Read Runner Tasks"
+    },
+    {
+      "parameters": {
+        "jsCode": "if ($('Acquire Task Lock').first().json.owner !== String($execution.id)) {\n  throw new Error('Run the workflow from its trigger to acquire the task lock');\n}\nconst rows = $input.all().map(item => item.json).sort((a, b) => a.id - b.id);\nconst firstByRun = new Map();\nconst latestByIssue = new Map();\nfor (const row of rows) {\n  latestByIssue.set(row.issue_number, row);\n  if (row.run_id && !firstByRun.has(row.run_id)) firstByRun.set(row.run_id, row);\n}\nreturn rows.filter(row => Number.isSafeInteger(row.id) &&\n  Number.isSafeInteger(row.issue_number) && row.issue_number > 0 &&\n  row.branch === 'issue-' + row.issue_number && /^[a-f0-9]{32}$/.test(row.run_id ?? '') &&\n  !['acknowledged', 'ignored'].includes(row.result_state))\n  .map(row => {\n    const original = firstByRun.get(row.run_id);\n    const latest = latestByIssue.get(row.issue_number);\n    return { json: {\n      ...row,\n      dispatchedAt: original.createdAt,\n      superseded: latest.id > original.id && latest.run_id !== row.run_id,\n    } };\n  });"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "id": "6884ec5f-66a7-451a-937e-5718ba4e9400",
+      "name": "Select Runner Tasks"
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        880,
+        0
+      ],
+      "id": "d0d16f46-df00-4977-9a52-3b961b99a7bc",
+      "name": "Process Tasks"
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Acquire Task Lock').first().json.owner === String($execution.id) ? ('https://api.github.com/repos/Isabellabmj/AI-Software-Factory' + ('/issues/' + $('Process Tasks').item.json.issue_number)) : (() => { throw new Error('Task lock is required'); })() }}",
+        "method": "GET",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "options": {
+          "timeout": 10000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json",
+              "neverError": true
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        0
+      ],
+      "id": "39bd9c9a-b361-4b1f-a9c2-cc6b58efbd2e",
+      "name": "Read Issue",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const { statusCode, body } = $input.first().json;\nif (statusCode !== 200) throw new Error('Could not read issue (HTTP ' + statusCode + ')');\nreturn [{ json: { allowed: body.user?.login === 'Isabellabmj' && !body.pull_request }, pairedItem: { item: 0 } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        0
+      ],
+      "id": "ee7060fd-7adc-48b7-a9a1-b6e9b6b7ea44",
+      "name": "Check Issue Author",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "fa658015-5fe5-4c13-9951-30310e3c6a68",
+              "leftValue": "={{ $json.allowed }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1540,
+        0
+      ],
+      "id": "9c84bf96-863c-4a77-923a-af4421389993",
+      "name": "Issue Allowed"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "value": "factory_runner_tasks",
+          "mode": "name"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $('Process Tasks').item.json.id }}"
+            },
+            {
+              "keyName": "run_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Process Tasks').item.json.run_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "result_state": "ignored"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "issue_number",
+              "displayName": "issue_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "branch",
+              "displayName": "branch",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "specification",
+              "displayName": "specification",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "run_id",
+              "displayName": "run_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "rejection_reason",
+              "displayName": "rejection_reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "result_state",
+              "displayName": "result_state",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        1760,
+        1100
+      ],
+      "id": "d51f60b3-439d-4e08-a506-a875ea739e88",
+      "name": "Ignore Unauthorized Issue"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "a1d9a5a4-bd75-4020-9274-0316cbdcb191",
+              "leftValue": "={{ $('Process Tasks').item.json.result_state === 'applied' }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1760,
+        0
+      ],
+      "id": "056c8b87-b0b0-4faf-833c-bdcc691ad798",
+      "name": "Result Already Applied"
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Acquire Task Lock').first().json.owner === String($execution.id) ? (('http://host.docker.internal:8765/tasks/' + $('Process Tasks').item.json.run_id)) : (() => { throw new Error('Task lock is required'); })() }}",
+        "method": "GET",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1980,
+        0
+      ],
+      "id": "d2b23ded-f9e2-45f8-829e-82d07c831bb8",
+      "name": "Read Runner Result",
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Software Factory - Runner"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const task = $('Process Tasks').itemMatching(0).json;\nconst { body } = $input.first().json;\nif (body?.run_id !== task.run_id || body.issue_id !== task.issue_number || body.branch !== task.branch) {\n  throw new Error('Runner response does not match task #' + task.issue_number);\n}\nif (![... ['Done', 'Question', 'Stuck'], 'Queued', 'Running'].includes(body.status)) throw new Error('Unknown Runner status');\nconst details = body.status === 'Question' ? body.questions : body.errors;\nif (['Question', 'Stuck'].includes(body.status) &&\n    (!Array.isArray(details) || !details.length || details.some(detail => typeof detail !== 'string' || !detail.trim()))) {\n  throw new Error('Runner result is missing questions or errors');\n}\nreturn [{ json: body, pairedItem: { item: 0 } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        0
+      ],
+      "id": "6e04c051-3f23-4425-bf1f-6c38807577ff",
+      "name": "Validate Result",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "17606ad3-910b-4b28-93cf-2ee90f1cd78d",
+              "leftValue": "={{ ['Done', 'Question', 'Stuck'].includes($json.status) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        2420,
+        0
+      ],
+      "id": "acfaf945-8acf-43ea-8e29-a37b69d2d8f7",
+      "name": "Result Is Terminal"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "value": "factory_runner_tasks",
+          "mode": "name"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $('Process Tasks').item.json.id }}"
+            },
+            {
+              "keyName": "run_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Process Tasks').item.json.run_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "={{ $json.status }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "issue_number",
+              "displayName": "issue_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "branch",
+              "displayName": "branch",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "specification",
+              "displayName": "specification",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "run_id",
+              "displayName": "run_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "rejection_reason",
+              "displayName": "rejection_reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "result_state",
+              "displayName": "result_state",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "readOnly": false,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        2640,
+        1100
+      ],
+      "id": "a653260b-85a1-4a72-be3c-a06b0212422d",
+      "name": "Store Active Status"
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Acquire Task Lock').first().json.owner === String($execution.id) ? ('https://api.github.com/repos/Isabellabmj/AI-Software-Factory' + ('/issues/' + $('Process Tasks').item.json.issue_number + '/events?per_page=100')) : (() => { throw new Error('Task lock is required'); })() }}",
+        "method": "GET",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "options": {
+          "timeout": 10000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          },
+          "pagination": {
+            "pagination": {
+              "paginationMode": "responseContainsNextURL",
+              "nextURL": "={{ ($response.headers.link ?? \"\").match(/<([^>]+)>; rel=\"next\"/)?.[1] }}",
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !($response.headers.link ?? \"\").includes('rel=\"next\"') }}"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2640,
+        0
+      ],
+      "id": "6d834d51-0416-4845-a61e-78c506e804f1",
+      "name": "Read Status History",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const issue = $('Read Issue').itemMatching(0).json.body;\nconst statusLabels = ['Ideas', 'Refining', 'Ready for approval', 'Approved', 'Building', 'Your QA', 'Waiting for you', 'Stuck', 'Done'];\nconst task = $('Process Tasks').itemMatching(0).json;\nconst labelNames = issue.labels.map(label => label.name);\nconst statuses = labelNames.filter(label => statusLabels.includes(label));\nconst dispatchTime = Date.parse(task.dispatchedAt);\nif (!Number.isFinite(dispatchTime)) throw new Error('Invalid Runner dispatch timestamp');\nconst dispatchSecond = Math.floor(dispatchTime / 1000) * 1000;\nconst events = $input.all().flatMap(({ json }) => {\n  if (json.statusCode !== 200 || !Array.isArray(json.body)) throw new Error('Could not read issue status history');\n  return json.body;\n}).filter(event => ['labeled', 'unlabeled', 'closed', 'reopened'].includes(event.event) &&\n  (!event.label || statusLabels.includes(event.label.name)));\nif (events.some(event => !Number.isFinite(Date.parse(event.created_at)))) throw new Error('Invalid issue status timestamp');\nevents.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.id - b.id);\nconst building = events.findIndex(event => event.event === 'labeled' && event.label?.name === 'Building' &&\n  Date.parse(event.created_at) >= dispatchSecond);\nconst newerChange = events.some((event, index) => {\n  if (Date.parse(event.created_at) < dispatchSecond || index === building) return false;\n  // Start Task replaces Approved with Building in a single GitHub label update.\n  return !(building >= 0 && event.event === 'unlabeled' && event.label?.name === 'Approved' &&\n    event.created_at === events[building].created_at);\n});\nconst mayApply = !task.superseded && issue.user?.login === 'Isabellabmj' && !issue.pull_request &&\n  issue.state === 'open' && statuses.length === 1 && statuses[0] === 'Building' && !newerChange;\nreturn [{ json: { mayApply }, pairedItem: { item: 0 } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2860,
+        0
+      ],
+      "id": "9cbc8f96-de43-4d5f-b0cd-02a2be87113d",
+      "name": "Check Dispatch Status",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "7389cc50-f000-40cf-9f18-df9e3fdf0e1b",
+              "leftValue": "={{ $json.mayApply }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        3080,
+        0
+      ],
+      "id": "e5526943-22e0-46d1-8f19-6b1f23e1b26d",
+      "name": "Dispatch Still Current"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "52665663-3f91-49b6-9301-981a08c7f0ac",
+              "leftValue": "={{ $('Validate Result').item.json.status === 'Done' }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        3300,
+        0
+      ],
+      "id": "1d0be96e-ed2b-4341-b411-d1e1077cec94",
+      "name": "Needs Pull Request"
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Acquire Task Lock').first().json.owner === String($execution.id) ? ('https://api.github.com/repos/Isabellabmj/AI-Software-Factory' + ('/pulls?state=all&base=main&per_page=100&head=Isabellabmj:' + $('Process Tasks').item.json.branch)) : (() => { throw new Error('Task lock is required'); })() }}",
+        "method": "GET",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "options": {
+          "timeout": 10000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          },
+          "pagination": {
+            "pagination": {
+              "paginationMode": "responseContainsNextURL",
+              "nextURL": "={{ ($response.headers.link ?? \"\").match(/<([^>]+)>; rel=\"next\"/)?.[1] }}",
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !($response.headers.link ?? \"\").includes('rel=\"next\"') }}"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3520,
+        0
+      ],
+      "id": "936f72d5-003d-4dcc-a050-a69f3d49267d",
+      "name": "Find Pull Requests",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const task = $('Process Tasks').itemMatching(0).json;\nconst existing = $input.all().flatMap(({ json }) => {\n  if (!Array.isArray(json.body)) throw new Error('Invalid pull request list');\n  return json.body;\n}).some(pull => pull.base?.ref === 'main' && pull.head?.ref === task.branch &&\n  pull.head?.repo?.full_name?.toLowerCase() === 'isabellabmj/ai-software-factory');\nreturn [{ json: { existing }, pairedItem: { item: 0 } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3740,
+        0
+      ],
+      "id": "0040aa00-15f8-4bf6-877d-645d3b3ae6cb",
+      "name": "Check Existing Pull Requests",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "0ecacdff-960f-48f2-8545-10aae62cdd16",
+              "leftValue": "={{ $json.existing }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        3960,
+        0
+      ],
+      "id": "80dc7824-7451-4f1c-a341-98216e669472",
+      "name": "Pull Request Exists"
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Acquire Task Lock').first().json.owner === String($execution.id) ? ('https://api.github.com/repos/Isabellabmj/AI-Software-Factory' + ('/branches/' + $('Process Tasks').item.json.branch)) : (() => { throw new Error('Task lock is required'); })() }}",
+        "method": "GET",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "options": {
+          "timeout": 10000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json",
+              "neverError": true
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4180,
+        0
+      ],
+      "id": "455d4064-0c14-4f5b-bc8e-385492934aac",
+      "name": "Read Branch",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const { statusCode } = $input.first().json;\nif (![200, 404].includes(statusCode)) throw new Error('Could not read branch (HTTP ' + statusCode + ')');\nreturn [{ json: { exists: statusCode === 200 }, pairedItem: { item: 0 } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4400,
+        0
+      ],
+      "id": "2a7fa3f0-1f3b-47e8-90c7-4c666d8495fe",
+      "name": "Check Branch",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "8d7764ea-b760-41b6-b1fd-8247a8551dca",
+              "leftValue": "={{ $json.exists }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        4620,
+        0
+      ],
+      "id": "e0389ecb-0a66-4788-9971-02e3cc97b71a",
+      "name": "Branch Exists"
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Acquire Task Lock').first().json.owner === String($execution.id) ? ('https://api.github.com/repos/Isabellabmj/AI-Software-Factory' + ('/compare/main...' + $('Process Tasks').item.json.branch)) : (() => { throw new Error('Task lock is required'); })() }}",
+        "method": "GET",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "options": {
+          "timeout": 10000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4840,
+        0
+      ],
+      "id": "bc38a6c0-f7cb-4abf-8c25-2d984220b2f5",
+      "name": "Compare Branch",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const { body } = $input.first().json;\nif (!Number.isInteger(body.ahead_by) || !Array.isArray(body.files)) throw new Error('Invalid branch comparison');\nreturn [{ json: { hasChanges: body.ahead_by > 0 && body.files.length > 0 }, pairedItem: { item: 0 } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5060,
+        0
+      ],
+      "id": "b17c28f2-7bc2-426c-b70d-7751f7831239",
+      "name": "Check Branch Changes",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "effc4dca-71cc-456f-9791-b5e27b0f331b",
+              "leftValue": "={{ $json.hasChanges }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        5280,
+        0
+      ],
+      "id": "8a23bc54-645f-4278-8e9a-4bc75b763864",
+      "name": "Branch Has Changes"
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Acquire Task Lock').first().json.owner === String($execution.id) ? ('https://api.github.com/repos/Isabellabmj/AI-Software-Factory' + ('/pulls')) : (() => { throw new Error('Task lock is required'); })() }}",
+        "method": "POST",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({ head: $('Process Tasks').item.json.branch, base: 'main', title: 'Issue #' + $('Process Tasks').item.json.issue_number,\n    body: 'Closes #' + $('Process Tasks').item.json.issue_number }) }}",
+        "options": {
+          "timeout": 10000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5500,
+        0
+      ],
+      "id": "72be9f8b-d076-43f1-b76f-b78f38acc6f3",
+      "name": "Create Pull Request",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: { status: 'Done', label: 'Your QA' }, pairedItem: { item: 0 } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5720,
+        0
+      ],
+      "id": "4c0326b9-c9ef-42b2-9431-b8a4657b3491",
+      "name": "Prepare QA Status"
+    },
+    {
+      "parameters": {
+        "jsCode": "const result = $('Validate Result').itemMatching(0).json;\nconst question = result.status === 'Question';\nconst lines = question ? result.questions : result.errors;\nreturn [{ json: { status: result.status, label: question ? 'Waiting for you' : 'Stuck',\n  message: (question ? 'Coding Agentens spørgsmål:' : 'Coding Agentens fejl:') +\n    '\\n\\n' + lines.map(line => '- ' + line).join('\\n') }, pairedItem: { item: 0 } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3520,
+        600
+      ],
+      "id": "d6c09d3d-64ae-4bd7-b9de-089eb2ea0f68",
+      "name": "Prepare Runner Comment"
+    },
+    {
+      "parameters": {
+        "jsCode": "const task = $('Process Tasks').itemMatching(0).json;\nreturn [{ json: { status: 'Stuck', label: 'Stuck',\n  message: 'Runneren meldte Done, men der er ingen ændringer fra ' + task.branch +\n    ' til main, som kan bruges til en Pull Request.' }, pairedItem: { item: 0 } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5500,
+        400
+      ],
+      "id": "22d6dcb2-f2e0-43e6-8cf0-7ae139d330c4",
+      "name": "Prepare No Changes Comment"
+    },
+    {
+      "parameters": {
+        "jsCode": "const plan = $input.first().json;\nconst task = $('Process Tasks').itemMatching(0).json;\nconst marker = '<!-- factory-runner-result: ' + task.run_id + ' -->';\nreturn [{ json: { ...plan, marker, comment: plan.message.slice(0, 60000) + \"\\n\\n\" + marker }, pairedItem: { item: 0 } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5720,
+        400
+      ],
+      "id": "53384a57-fa3c-435a-b5fc-abc3ce7440d8",
+      "name": "Prepare Comment"
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Acquire Task Lock').first().json.owner === String($execution.id) ? ('https://api.github.com/repos/Isabellabmj/AI-Software-Factory' + ('/issues/' + $('Process Tasks').item.json.issue_number + '/comments?per_page=100')) : (() => { throw new Error('Task lock is required'); })() }}",
+        "method": "GET",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "options": {
+          "timeout": 10000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          },
+          "pagination": {
+            "pagination": {
+              "paginationMode": "responseContainsNextURL",
+              "nextURL": "={{ ($response.headers.link ?? \"\").match(/<([^>]+)>; rel=\"next\"/)?.[1] }}",
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !($response.headers.link ?? \"\").includes('rel=\"next\"') }}"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5940,
+        400
+      ],
+      "id": "60dd24f1-3cf2-423f-936a-cb15a3c4f833",
+      "name": "Find Result Comments",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const plan = $('Prepare Comment').itemMatching(0).json;\nconst existing = $input.all().flatMap(({ json }) => {\n  if (!Array.isArray(json.body)) throw new Error('Invalid comment list');\n  return json.body;\n}).some(comment => comment.user?.login === 'Isabellabmj' &&\n  typeof comment.body === 'string' && comment.body.trimEnd().endsWith('\\n' + plan.marker));\nreturn [{ json: { ...plan, existing }, pairedItem: { item: 0 } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6160,
+        400
+      ],
+      "id": "3ec30b21-66be-4985-8919-293b3dd2cfaa",
+      "name": "Check Existing Comments",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "f2793f1a-5986-4d22-8066-97b2811acb85",
+              "leftValue": "={{ $json.existing }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        6380,
+        400
+      ],
+      "id": "bf28a87a-f6e1-4594-8d89-9411e19f8e3f",
+      "name": "Result Comment Exists"
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Acquire Task Lock').first().json.owner === String($execution.id) ? ('https://api.github.com/repos/Isabellabmj/AI-Software-Factory' + ('/issues/' + $('Process Tasks').item.json.issue_number + '/comments')) : (() => { throw new Error('Task lock is required'); })() }}",
+        "method": "POST",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({ body: $('Prepare Comment').item.json.comment }) }}",
+        "options": {
+          "timeout": 10000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        6600,
+        400
+      ],
+      "id": "7b8ccfce-1d1c-4dfc-a87a-317c97e50255",
+      "name": "Create Result Comment",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const { status, label } = $('Prepare Comment').itemMatching(0).json;\nreturn [{ json: { status, label }, pairedItem: { item: 0 } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6820,
+        400
+      ],
+      "id": "d0562003-5cf8-489c-abeb-1d47a49757b7",
+      "name": "Prepare Comment Status"
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: $input.first().json, pairedItem: { item: 0 } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        7040,
+        0
+      ],
+      "id": "e2026cc0-108a-4bee-8e09-749c74f800bd",
+      "name": "Prepare Status Update"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "value": "factory_runner_tasks",
+          "mode": "name"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $('Process Tasks').item.json.id }}"
+            },
+            {
+              "keyName": "run_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Process Tasks').item.json.run_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "={{ $json.status }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "issue_number",
+              "displayName": "issue_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "branch",
+              "displayName": "branch",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "specification",
+              "displayName": "specification",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "run_id",
+              "displayName": "run_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "rejection_reason",
+              "displayName": "rejection_reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "result_state",
+              "displayName": "result_state",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "readOnly": false,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        7260,
+        0
+      ],
+      "id": "225f02c8-6bdf-4137-9f69-577550dbe49b",
+      "name": "Store Effective Status"
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Acquire Task Lock').first().json.owner === String($execution.id) ? ('https://api.github.com/repos/Isabellabmj/AI-Software-Factory' + ('/issues/' + $('Process Tasks').item.json.issue_number)) : (() => { throw new Error('Task lock is required'); })() }}",
+        "method": "GET",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "options": {
+          "timeout": 10000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        7480,
+        0
+      ],
+      "id": "6b9eaeb0-a59d-4917-8f37-c9edfab01072",
+      "name": "Refresh Issue",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Acquire Task Lock').first().json.owner === String($execution.id) ? ('https://api.github.com/repos/Isabellabmj/AI-Software-Factory' + ('/issues/' + $('Process Tasks').item.json.issue_number + '/events?per_page=100')) : (() => { throw new Error('Task lock is required'); })() }}",
+        "method": "GET",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "options": {
+          "timeout": 10000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          },
+          "pagination": {
+            "pagination": {
+              "paginationMode": "responseContainsNextURL",
+              "nextURL": "={{ ($response.headers.link ?? \"\").match(/<([^>]+)>; rel=\"next\"/)?.[1] }}",
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !($response.headers.link ?? \"\").includes('rel=\"next\"') }}"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        7700,
+        0
+      ],
+      "id": "e44bb974-b162-4ef8-b5b4-1e9e70536d78",
+      "name": "Refresh Status History",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const issue = $('Refresh Issue').itemMatching(0).json.body;\nconst statusLabels = ['Ideas', 'Refining', 'Ready for approval', 'Approved', 'Building', 'Your QA', 'Waiting for you', 'Stuck', 'Done'];\nconst task = $('Process Tasks').itemMatching(0).json;\nconst labelNames = issue.labels.map(label => label.name);\nconst statuses = labelNames.filter(label => statusLabels.includes(label));\nconst dispatchTime = Date.parse(task.dispatchedAt);\nif (!Number.isFinite(dispatchTime)) throw new Error('Invalid Runner dispatch timestamp');\nconst dispatchSecond = Math.floor(dispatchTime / 1000) * 1000;\nconst events = $input.all().flatMap(({ json }) => {\n  if (json.statusCode !== 200 || !Array.isArray(json.body)) throw new Error('Could not read issue status history');\n  return json.body;\n}).filter(event => ['labeled', 'unlabeled', 'closed', 'reopened'].includes(event.event) &&\n  (!event.label || statusLabels.includes(event.label.name)));\nif (events.some(event => !Number.isFinite(Date.parse(event.created_at)))) throw new Error('Invalid issue status timestamp');\nevents.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.id - b.id);\nconst building = events.findIndex(event => event.event === 'labeled' && event.label?.name === 'Building' &&\n  Date.parse(event.created_at) >= dispatchSecond);\nconst newerChange = events.some((event, index) => {\n  if (Date.parse(event.created_at) < dispatchSecond || index === building) return false;\n  // Start Task replaces Approved with Building in a single GitHub label update.\n  return !(building >= 0 && event.event === 'unlabeled' && event.label?.name === 'Approved' &&\n    event.created_at === events[building].created_at);\n});\nconst mayApply = !task.superseded && issue.user?.login === 'Isabellabmj' && !issue.pull_request &&\n  issue.state === 'open' && statuses.length === 1 && statuses[0] === 'Building' && !newerChange;\nconst plan = $('Prepare Status Update').itemMatching(0).json;\nreturn [{ json: { mayApply, labels: [...labelNames.filter(label => !statusLabels.includes(label)), plan.label] }, pairedItem: { item: 0 } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        7920,
+        0
+      ],
+      "id": "86fff4ce-aeba-4219-b5dd-b9e2a3f0f20f",
+      "name": "Plan Label Update",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "3b53c891-9bff-4726-b285-0b45b8efeacb",
+              "leftValue": "={{ $json.mayApply }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        8140,
+        0
+      ],
+      "id": "e1fe6c54-e053-4dd2-a775-f51f497f18ff",
+      "name": "Status Can Be Updated"
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Acquire Task Lock').first().json.owner === String($execution.id) ? ('https://api.github.com/repos/Isabellabmj/AI-Software-Factory' + ('/issues/' + $('Process Tasks').item.json.issue_number)) : (() => { throw new Error('Task lock is required'); })() }}",
+        "method": "PATCH",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({ labels: $json.labels }) }}",
+        "options": {
+          "timeout": 10000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        8360,
+        0
+      ],
+      "id": "d2b19091-bfd4-467e-b1b4-e278ec46a115",
+      "name": "Update Issue Labels",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "value": "factory_runner_tasks",
+          "mode": "name"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $('Process Tasks').item.json.id }}"
+            },
+            {
+              "keyName": "run_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Process Tasks').item.json.run_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "result_state": "applied"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "issue_number",
+              "displayName": "issue_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "branch",
+              "displayName": "branch",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "specification",
+              "displayName": "specification",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "run_id",
+              "displayName": "run_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "rejection_reason",
+              "displayName": "rejection_reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "result_state",
+              "displayName": "result_state",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        8580,
+        0
+      ],
+      "id": "1038f6ee-71ce-4773-8812-004dd365fd85",
+      "name": "Store Applied Result"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "value": "factory_runner_tasks",
+          "mode": "name"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $('Process Tasks').item.json.id }}"
+            },
+            {
+              "keyName": "run_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Process Tasks').item.json.run_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "={{ $('Process Tasks').item.json.status === 'Stuck' && $('Validate Result').item.json.status === 'Done' ? 'Stuck' : $('Validate Result').item.json.status }}",
+            "result_state": "applied"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "issue_number",
+              "displayName": "issue_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "branch",
+              "displayName": "branch",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "specification",
+              "displayName": "specification",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "run_id",
+              "displayName": "run_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "rejection_reason",
+              "displayName": "rejection_reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "result_state",
+              "displayName": "result_state",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        3300,
+        850
+      ],
+      "id": "692e2cbd-eecd-42ed-85cf-940c1a403ab9",
+      "name": "Store Superseded Result"
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Acquire Task Lock').first().json.owner === String($execution.id) ? (('http://host.docker.internal:8765/tasks/' + $('Process Tasks').item.json.run_id + '/ack')) : (() => { throw new Error('Task lock is required'); })() }}",
+        "method": "POST",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        8800,
+        0
+      ],
+      "id": "1a6d4fc5-d9ec-439e-bda9-31af830a9753",
+      "name": "Acknowledge Runner",
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Software Factory - Runner"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const task = $('Process Tasks').itemMatching(0).json;\nconst { body } = $input.first().json;\nif (body?.run_id !== task.run_id || body.issue_id !== task.issue_number || body.branch !== task.branch) {\n  throw new Error('Runner response does not match task #' + task.issue_number);\n}\nif (body.acknowledged !== true || !['Done', 'Question', 'Stuck'].includes(body.status)) throw new Error('Runner did not acknowledge the result');\nreturn [{ json: task, pairedItem: { item: 0 } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        9020,
+        0
+      ],
+      "id": "07ce8f98-e5a8-4793-a8c7-a470ac68556c",
+      "name": "Validate Acknowledgement",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "value": "factory_runner_tasks",
+          "mode": "name"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $('Process Tasks').item.json.id }}"
+            },
+            {
+              "keyName": "run_id",
+              "condition": "eq",
+              "keyValue": "={{ $('Process Tasks').item.json.run_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "result_state": "acknowledged"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "issue_number",
+              "displayName": "issue_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "branch",
+              "displayName": "branch",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "specification",
+              "displayName": "specification",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "run_id",
+              "displayName": "run_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "rejection_reason",
+              "displayName": "rejection_reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "result_state",
+              "displayName": "result_state",
+              "type": "string",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        9240,
+        0
+      ],
+      "id": "82696203-6ba6-43d9-893b-e94e8d25b704",
+      "name": "Finish Result"
+    }
+  ],
+  "connections": {
+    "Read Issue": {
+      "main": [
+        [
+          {
+            "node": "Check Issue Author",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Process Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Issue Author": {
+      "main": [
+        [
+          {
+            "node": "Issue Allowed",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Process Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Issue Allowed": {
+      "main": [
+        [
+          {
+            "node": "Result Already Applied",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ignore Unauthorized Issue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Result Already Applied": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge Runner",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Read Runner Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Runner Result": {
+      "main": [
+        [
+          {
+            "node": "Validate Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Process Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Result": {
+      "main": [
+        [
+          {
+            "node": "Result Is Terminal",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Process Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Result Is Terminal": {
+      "main": [
+        [
+          {
+            "node": "Read Status History",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Store Active Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Status History": {
+      "main": [
+        [
+          {
+            "node": "Check Dispatch Status",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Process Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Dispatch Status": {
+      "main": [
+        [
+          {
+            "node": "Dispatch Still Current",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Process Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dispatch Still Current": {
+      "main": [
+        [
+          {
+            "node": "Needs Pull Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Store Superseded Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs Pull Request": {
+      "main": [
+        [
+          {
+            "node": "Find Pull Requests",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Runner Comment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Pull Requests": {
+      "main": [
+        [
+          {
+            "node": "Check Existing Pull Requests",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Process Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Existing Pull Requests": {
+      "main": [
+        [
+          {
+            "node": "Pull Request Exists",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Process Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pull Request Exists": {
+      "main": [
+        [
+          {
+            "node": "Prepare QA Status",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Read Branch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Branch": {
+      "main": [
+        [
+          {
+            "node": "Check Branch",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Process Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Branch": {
+      "main": [
+        [
+          {
+            "node": "Branch Exists",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Process Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Branch Exists": {
+      "main": [
+        [
+          {
+            "node": "Compare Branch",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare No Changes Comment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compare Branch": {
+      "main": [
+        [
+          {
+            "node": "Check Branch Changes",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Process Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Branch Changes": {
+      "main": [
+        [
+          {
+            "node": "Branch Has Changes",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Process Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Branch Has Changes": {
+      "main": [
+        [
+          {
+            "node": "Create Pull Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare No Changes Comment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Pull Request": {
+      "main": [
+        [
+          {
+            "node": "Prepare QA Status",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Process Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Result Comments": {
+      "main": [
+        [
+          {
+            "node": "Check Existing Comments",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Process Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Existing Comments": {
+      "main": [
+        [
+          {
+            "node": "Result Comment Exists",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Process Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Result Comment Exists": {
+      "main": [
+        [
+          {
+            "node": "Prepare Comment Status",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Create Result Comment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Result Comment": {
+      "main": [
+        [
+          {
+            "node": "Prepare Comment Status",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Process Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Refresh Issue": {
+      "main": [
+        [
+          {
+            "node": "Refresh Status History",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Process Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Refresh Status History": {
+      "main": [
+        [
+          {
+            "node": "Plan Label Update",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Process Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan Label Update": {
+      "main": [
+        [
+          {
+            "node": "Status Can Be Updated",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Process Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Status Can Be Updated": {
+      "main": [
+        [
+          {
+            "node": "Update Issue Labels",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Store Applied Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Issue Labels": {
+      "main": [
+        [
+          {
+            "node": "Store Applied Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Process Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acknowledge Runner": {
+      "main": [
+        [
+          {
+            "node": "Validate Acknowledgement",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Process Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Acknowledgement": {
+      "main": [
+        [
+          {
+            "node": "Finish Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Process Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Acquire Task Lock",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acquire Task Lock": {
+      "main": [
+        [
+          {
+            "node": "Read Runner Tasks",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Release Task Lock",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Runner Tasks": {
+      "main": [
+        [
+          {
+            "node": "Select Runner Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select Runner Tasks": {
+      "main": [
+        [
+          {
+            "node": "Process Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process Tasks": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Read Issue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ignore Unauthorized Issue": {
+      "main": [
+        [
+          {
+            "node": "Process Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Store Active Status": {
+      "main": [
+        [
+          {
+            "node": "Process Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare QA Status": {
+      "main": [
+        [
+          {
+            "node": "Prepare Status Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Runner Comment": {
+      "main": [
+        [
+          {
+            "node": "Prepare Comment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Comment": {
+      "main": [
+        [
+          {
+            "node": "Find Result Comments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare No Changes Comment": {
+      "main": [
+        [
+          {
+            "node": "Prepare Comment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Comment Status": {
+      "main": [
+        [
+          {
+            "node": "Prepare Status Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Status Update": {
+      "main": [
+        [
+          {
+            "node": "Store Effective Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Store Effective Status": {
+      "main": [
+        [
+          {
+            "node": "Refresh Issue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Store Applied Result": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge Runner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finish Result": {
+      "main": [
+        [
+          {
+            "node": "Process Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Store Superseded Result": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge Runner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "saveDataSuccessExecution": "all",
+    "saveDataErrorExecution": "all",
+    "errorWorkflow": "factoryLockErr01"
+  },
+  "active": false,
+  "pinData": {},
+  "tags": []
+}

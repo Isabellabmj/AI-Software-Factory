@@ -1,5 +1,7 @@
 # Task workflow concurrency
 
+[Collect Results](collect-results-workflow.md) uses the same lock. Include it when configuring the execution API credential, linking the error workflow, and checking lock acquisition and release.
+
 The Refine Task, Start Task, and Track Pull Requests workflows share one repository-wide lock. A run must acquire it before reading GitHub task statuses. The lock covers both refinement branches and the [Start Task dispatch](start-task-workflow.md), including the check for open `Building` issues, GitHub status updates, and Runner Data Table writes.
 
 ## Setup
