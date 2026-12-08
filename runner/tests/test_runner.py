@@ -1,0 +1,314 @@
+from concurrent.futures import ThreadPoolExecutor
+import json
+from pathlib import Path
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from threading import Event, Thread
+import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+import uuid
+
+from runner.__main__ import exclusive_runner, worker_loop
+from runner.app import create_app
+from runner.development import Development, REPOSITORY, read_result
+from runner.processes import CommandError, CommandRunner, WindowsJob, windows_environment
+from runner.store import Busy, Store
+
+
+DONE = {"status": "Done", "summary": "Implemented", "questions": [], "errors": []}
+QUESTION = {"status": "Question", "summary": "Need input", "questions": ["Which option?"], "errors": []}
+KEY = "test-key"
+
+
+class API(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.path = Path(temporary.name) / "tasks.sqlite3"
+        self.store = Store(self.path)
+        self.wake = Event()
+        self.app = create_app(self.store, KEY, self.wake.set)
+        self.client = self.app.test_client()
+        self.headers = {"X-API-Key": KEY}
+
+    def post(self, issue_id=12, specification="Approved spec"):
+        return self.client.post("/tasks", headers=self.headers,
+                                json={"issue_id": issue_id, "specification": specification})
+
+    def test_authentication_and_invalid_payloads(self):
+        self.assertEqual(self.client.post("/tasks", json={}).status_code, 401)
+        self.assertEqual(self.client.get("/tasks/example").status_code, 401)
+        self.assertEqual(self.client.post("/tasks", headers=self.headers, data="text").status_code, 415)
+        self.assertEqual(self.client.post("/tasks", headers=self.headers, data="{",
+                                         content_type="application/json").status_code, 400)
+        for issue, spec in [(True, "valid"), ("12", "valid"), (-1, "valid"), (2**53, "valid"),
+                            (12, " "), (12, {}), (12, "x" * 65537)]:
+            with self.subTest(issue=issue):
+                self.assertEqual(self.post(issue, spec).status_code, 400)
+        for field in ("repository", "command", "branch"):
+            self.assertEqual(self.client.post("/tasks", headers=self.headers, json={
+                "issue_id": 12, "specification": "Approved", field: "untrusted",
+            }).status_code, 400)
+
+    def test_background_result_and_acknowledgement_survive_reopening_database(self):
+        entered, finish, stop = Event(), Event(), Event()
+
+        def fake_development(task):
+            self.assertEqual(task["specification"], "Approved spec")
+            entered.set()
+            finish.wait(5)
+            return DONE
+
+        worker = Thread(target=worker_loop, args=(self.store, fake_development, self.wake, stop))
+        worker.start()
+        try:
+            response = self.post()
+            self.assertEqual(response.status_code, 202)
+            location = response.headers["Location"]
+            self.assertTrue(entered.wait(5))
+            self.assertEqual(self.client.get(location, headers=self.headers).json["status"], "Running")
+            self.assertEqual(self.client.post(location + "/ack", headers=self.headers).status_code, 409)
+            self.assertEqual(self.post().status_code, 200)
+            self.assertEqual(self.post(13).status_code, 409)
+            finish.set()
+            for _ in range(100):
+                if self.client.get(location, headers=self.headers).json["status"] == "Done":
+                    break
+                time.sleep(0.02)
+            self.assertEqual(self.client.get(location, headers=self.headers).json["summary"], "Implemented")
+        finally:
+            finish.set()
+            stop.set()
+            self.wake.set()
+            worker.join(5)
+        reopened = create_app(Store(self.path), KEY, lambda: None).test_client()
+        self.assertEqual(reopened.get(location, headers=self.headers).json["branch"], "issue-12")
+        self.assertTrue(reopened.post(location + "/ack", headers=self.headers).json["acknowledged"])
+        self.assertTrue(reopened.get(location, headers=self.headers).json["acknowledged"])
+        self.assertEqual(self.post(12, "New spec").status_code, 409)
+
+    def test_concurrent_exact_duplicates_and_different_tasks(self):
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            duplicates = list(pool.map(lambda _: self.store.submit(12, "Approved"), range(8)))
+        self.assertEqual(sum(created for _, created in duplicates), 1)
+        self.assertEqual(len({record["run_id"] for record, _ in duplicates}), 1)
+        first = self.store.claim()
+        self.store.finish(first["run_id"], QUESTION)
+
+        def competing(issue_id):
+            try:
+                return self.store.submit(issue_id, "Another spec")
+            except Busy:
+                return None
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            self.assertEqual(sum(item is not None for item in pool.map(competing, range(20, 28))), 1)
+
+    def test_interrupted_tasks_are_stuck_and_never_automatically_restarted(self):
+        for initial in ("Queued", "Running"):
+            with self.subTest(initial=initial):
+                issue = 3 if initial == "Queued" else 4
+                created, _ = self.store.submit(issue, "Original")
+                if initial == "Running":
+                    self.store.claim()
+                restarted = Store(self.path)
+                restarted.recover()
+                result, new = restarted.submit(issue, "Original")
+                self.assertFalse(new)
+                self.assertEqual(result["run_id"], created["run_id"])
+                self.assertEqual(result["status"], "Stuck")
+                self.assertTrue(result["errors"])
+                self.assertIsNone(restarted.claim())
+        self.assertEqual(self.post(3, "Revised").status_code, 202)
+
+    def test_a_revised_specification_after_question_has_its_own_run_id(self):
+        first = self.post().json
+        self.store.claim()
+        self.store.finish(first["run_id"], QUESTION)
+        revised = self.post(12, "Revised specification")
+        self.assertEqual(revised.status_code, 202)
+        self.assertNotEqual(revised.json["run_id"], first["run_id"])
+        self.assertEqual(self.post().json["run_id"], first["run_id"])
+
+    def test_git_codex_and_unexpected_failures_record_safe_stuck_results(self):
+        for issue, error, expected in [
+            (12, CommandError("Git push exited with code 1"), "Git push exited with code 1"),
+            (13, CommandError("Codex timed out after 1800 seconds"), "Codex timed out after 1800 seconds"),
+            (14, RuntimeError("private token"), "Runner could not complete the task"),
+        ]:
+            with self.subTest(issue=issue):
+                created, _ = self.store.submit(issue, "Approved")
+                stop = Event()
+
+                def fail(_task):
+                    stop.set()
+                    raise error
+
+                self.wake.set()
+                worker_loop(self.store, fail, self.wake, stop)
+                self.assertEqual(self.store.get(created["run_id"])["status"], "Stuck")
+                self.assertEqual(self.store.get(created["run_id"])["errors"], [expected])
+
+
+@unittest.skipUnless(shutil.which("git"), "requires Git for local fixtures")
+class LocalGit(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.remote = self.root / "fixture.git"
+        self.source = self.root / "source"
+        self.state = self.root / "state"
+        self.state.mkdir()
+        self.git("init", "--bare", "--initial-branch=main", self.remote)
+        self.git("init", "--initial-branch=main", self.source)
+        (self.source / "hello.txt").write_text("original", encoding="utf-8")
+        self.git("-C", self.source, "add", "hello.txt")
+        self.git("-C", self.source, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "commit", "-m", "Seed fixture")
+        self.git("-C", self.source, "push", self.remote, "main")
+        (self.source / "hello.txt").write_text("uncommitted local change", encoding="utf-8")
+        self.config = SimpleNamespace(state_dir=self.state, git_exe=shutil.which("git"), codex_exe="fake-codex",
+                                      git_name="Runner", git_email="runner@example.invalid", git_token="fake-token",
+                                      codex_home=self.root / "auth", sandbox="mxc")
+        self.commands = []
+        self.agent_result = DONE
+        self.add_git_metadata = False
+
+    def git(self, *args):
+        return subprocess.check_output(["git", *map(str, args)], cwd=self.root, stderr=subprocess.PIPE)
+
+    def invoke(self, args, *, cwd, env, name, timeout=120, data=b"", allowed=(0,), capture=True, **_kwargs):
+        self.commands.append((name, args))
+        if name == "Codex":
+            self.assertEqual(timeout, 1800)
+            self.assertFalse(capture)
+            self.assertIn(b"Approved fixture specification", data)
+            self.assertEqual(args[1:6], ["--ask-for-approval", "never", "exec", "--sandbox", "workspace-write"])
+            self.assertIn("--ignore-user-config", args)
+            self.assertIn('windows.sandbox="mxc"', args)
+            self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", args)
+            self.assertNotIn("GIT_CONFIG_VALUE_0", env)
+            self.assertNotIn("RUNNER_API_KEY", env)
+            self.assertNotIn("GIT_ALLOW_PROTOCOL", env)
+            self.assertEqual(list(cwd.glob(".git")), [])
+            if self.add_git_metadata:
+                (cwd / ".git").mkdir()
+            with (cwd / "hello.txt").open("a", encoding="utf-8") as file:
+                file.write(" updated")
+            Path(args[args.index("--output-last-message") + 1]).write_text(json.dumps(self.agent_result),
+                                                                            encoding="utf-8")
+            return 0, b""
+        local = [str(self.remote) if value == REPOSITORY else str(value) for value in args]
+        self.assertEqual(env["GIT_ALLOW_PROTOCOL"], "https")
+        completed = subprocess.run(local, cwd=cwd, env=dict(env, GIT_ALLOW_PROTOCOL="file"),
+                                   capture_output=True, check=False)
+        if completed.returncode not in allowed:
+            self.fail(f"{name}: {completed.stderr.decode(errors='replace')}")
+        return completed.returncode, completed.stdout
+
+    def develop(self):
+        return Development(self.config, SimpleNamespace(run=self.invoke))(
+            {"issue_id": 12, "specification": "Approved fixture specification"},
+        )
+
+    def test_creates_then_reuses_only_the_numbered_branch(self):
+        base = self.git("--git-dir", self.remote, "rev-parse", "main")
+        self.assertEqual(self.develop(), DONE)
+        first = self.git("--git-dir", self.remote, "rev-parse", "issue-12").strip()
+        self.assertEqual(self.develop(), DONE)
+        parent = self.git("--git-dir", self.remote, "rev-parse", "issue-12^").strip()
+        self.assertEqual(parent, first)
+        self.assertEqual(self.git("--git-dir", self.remote, "rev-parse", "main"), base)
+        self.assertEqual((self.source / "hello.txt").read_text(), "uncommitted local change")
+        pushes = [args for name, args in self.commands if name == "Git push"]
+        self.assertEqual(len(pushes), 2)
+        for push in pushes:
+            self.assertEqual(push[-2:], [REPOSITORY, "HEAD:refs/heads/issue-12"])
+            self.assertNotIn("--force", push)
+        self.assertTrue(all(name.startswith("Git ") or name == "Codex" for name, _ in self.commands))
+
+    def test_question_does_not_commit_or_push(self):
+        self.agent_result = QUESTION
+        self.assertEqual(self.develop(), QUESTION)
+        self.assertFalse(any(name in ("Git commit", "Git push") for name, _ in self.commands))
+
+    def test_agent_created_git_metadata_prevents_publishing(self):
+        self.add_git_metadata = True
+        with self.assertRaisesRegex(CommandError, "Git metadata"):
+            self.develop()
+        self.assertFalse(any(name in ("Git stage", "Git commit", "Git push") for name, _ in self.commands))
+
+    def test_refuses_main_before_invoking_any_git_or_agent_command(self):
+        develop = Development(self.config, SimpleNamespace(run=self.invoke))
+        with self.assertRaisesRegex(CommandError, "numbered issue branches"):
+            develop.run_task(self.state, "main", "Approved fixture specification")
+        self.assertEqual(self.commands, [])
+
+    def test_invalid_result_is_rejected(self):
+        output = self.root / "invalid.json"
+        output.write_text('{"status":"Done","summary":"ok","questions":[],"errors":["failed"]}')
+        with self.assertRaises(CommandError):
+            read_result(output)
+
+
+@unittest.skipUnless(os.name == "nt", "requires Windows Job Objects")
+class WindowsProcess(unittest.TestCase):
+    def test_timeout_stops_a_real_descendant(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            marker = root / "descendant-started"
+            late = root / "descendant-survived"
+            child_code = (
+                f"from pathlib import Path; import time; Path({str(marker)!r}).touch(); "
+                f"time.sleep(3); Path({str(late)!r}).touch()"
+            )
+            parent_code = f"import subprocess,sys,time; subprocess.Popen([sys.executable,'-c',{child_code!r}]); time.sleep(30)"
+            run = CommandRunner("Global\\RunnerTest-" + uuid.uuid4().hex)
+            with self.assertRaisesRegex(CommandError, "timed out"):
+                run.run([sys.executable, "-c", parent_code], cwd=root,
+                        env=windows_environment(), scratch=root, name="Fixture", timeout=1.5)
+            self.assertTrue(marker.exists())
+            time.sleep(3)
+            self.assertFalse(late.exists())
+            self.assertEqual(list(root.iterdir()), [marker])
+
+    def test_command_capture_closes_temporary_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run = CommandRunner("Global\\RunnerTest-" + uuid.uuid4().hex)
+            code = "import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())"
+            status, stdout = run.run([sys.executable, "-c", code], cwd=root,
+                                     env=windows_environment(), scratch=root, name="Fixture",
+                                     data=b"test\x00input")
+            self.assertEqual((status, stdout), (0, b"test\x00input"))
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_secondary_cleanup_error_does_not_replace_timeout(self):
+        stop = WindowsJob.stop
+
+        def stop_then_fail(job):
+            stop(job)
+            raise PermissionError("fixture cleanup failure")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run = CommandRunner("Global\\RunnerTest-" + uuid.uuid4().hex)
+            with patch.object(WindowsJob, "stop", stop_then_fail), self.assertLogs(level="ERROR") as logs:
+                with self.assertRaisesRegex(CommandError, "timed out") as raised:
+                    run.run([sys.executable, "-c", "import time; time.sleep(30)"], cwd=root,
+                            env=windows_environment(), scratch=root, name="Fixture", timeout=0.2)
+            self.assertIsInstance(raised.exception.__cause__, subprocess.TimeoutExpired)
+            self.assertIn("Command cleanup also failed (PermissionError)", logs.output[0])
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_second_runner_cannot_open_the_same_storage(self):
+        with tempfile.TemporaryDirectory() as directory, exclusive_runner(Path(directory)):
+            with self.assertRaisesRegex(RuntimeError, "Another Runner"):
+                with exclusive_runner(Path(directory)):
+                    self.fail("Duplicate Runner acquired ownership")
