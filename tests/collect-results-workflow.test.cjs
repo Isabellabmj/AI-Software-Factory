@@ -1,0 +1,311 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const workflow = require('../workflows/collect-results-workflow.json');
+const lock = require('../workflows/task-lock-workflow.json');
+const errorWorkflow = require('../workflows/task-lock-error-workflow.json');
+
+const owner = 'Isabellabmj';
+const repository = owner + '/AI-Software-Factory';
+const runId = 'a'.repeat(32);
+const loop = 'For Each Runner Task';
+const node = name => workflow.nodes.find(candidate => candidate.name === name);
+const next = (name, output = 0) => workflow.connections[name]?.main[output]?.map(edge => edge.node) ?? [];
+const item = json => ({ json });
+const get = (name, upstream) => {
+  const json = name === 'Acquire Task Lock' ? { owner: '31' } : upstream[name];
+  assert.ok(json, 'missing upstream fixture for ' + name);
+  return { first: () => item(json), item: item(json), itemMatching: () => item(json) };
+};
+const run = (name, values, upstream = {}) => new Function('$input', '$', node(name).parameters.jsCode)(
+  { all: () => values.map(item), first: () => item(values[0]) }, name => get(name, upstream),
+).map(({ json }) => json);
+const evaluate = (expression, json, upstream = {}, executionId = 31) =>
+  new Function('$json', '$', '$execution', 'return (' + expression.slice(3, -2) + ')')(
+    json, name => get(name, upstream), { id: executionId },
+  );
+const dispatch = { id: 8, issue_number: 18, branch: 'issue-18', run_id: runId,
+  status: 'Queued', createdAt: '2026-12-01T10:00:00.500Z' };
+const [task] = run('Select Pending Results', [dispatch]);
+const response = (body, statusCode = 200) => ({ statusCode, body });
+const result = (status, overrides = {}) => ({
+  issue_id: 18, branch: 'issue-18', run_id: runId, status, summary: 'Implementation summary',
+  questions: status === 'Question' ? ['Which option?'] : [],
+  errors: status === 'Stuck' ? ['A test failed.'] : [], acknowledged: false, ...overrides,
+});
+const validate = (body, statusCode) => run('Validate Runner Result', [response(body, statusCode)], { [loop]: task })[0];
+const labels = (...names) => names.map(name => ({ name }));
+const issue = { number: 18, state: 'open', user: { login: owner }, labels: labels('Building', 'bug') };
+const statusEvent = (name, created_at = '2026-12-01T10:00:00Z', event = 'labeled') =>
+  ({ event, created_at, label: { name } });
+const building = statusEvent('Building');
+const comment = (body, login = owner) => ({ event: 'commented', body, user: { login } });
+const plan = (task, events = [building], issueData = issue) =>
+  run('Plan Result Handling', events.map(event => response([event])), {
+    'Validate Runner Result': task, 'Get Linked Issue': response(issueData),
+  })[0];
+const refresh = (task, events = [building], issueData = issue) =>
+  run('Plan Issue Status', events.map(event => response([event])), {
+    'Prepare Status Update': task, 'Refresh Linked Issue': response(issueData),
+  })[0];
+
+test('selects durable dispatches once per run and detects newer attempts', () => {
+  const [older, nextAttempt] = run('Select Pending Results', [
+    { ...dispatch, id: 7 }, dispatch,
+    { ...dispatch, id: 9, run_id: 'b'.repeat(32), status: 'Done' },
+    { ...dispatch, id: 10, issue_number: 22, branch: 'issue-22', run_id: 'c'.repeat(32), result_processed: true },
+    { ...dispatch, id: 11, issue_number: 23, branch: 'main', run_id: 'd'.repeat(32) },
+    { ...dispatch, id: 12, issue_number: 24, branch: 'issue-24', run_id: '' },
+  ]);
+  assert.deepEqual([older.id, older.superseded, nextAttempt.id, nextAttempt.superseded], [8, true, 9, false]);
+  assert.deepEqual(run('Select Pending Results', [{ ...dispatch, result_processed: true }]), []);
+});
+
+test('validates Runner identity and updates only local progress for Queued and Running', () => {
+  assert.equal(validate(result('Queued')).action, 'retry'); // Unchanged.
+  const running = validate(result('Running'));
+  assert.equal(running.action, 'interim');
+  assert.equal(running.status, 'Running');
+  const [queued] = run('Validate Runner Result', [response(result('Queued'))],
+    { [loop]: { ...task, storedStatus: 'Pending' } });
+  assert.equal(queued.action, 'interim');
+  for (const mismatch of [{ run_id: 'b'.repeat(32) }, { issue_id: 19 }, { branch: 'main' }]) {
+    assert.equal(validate(result('Done', mismatch)).action, 'retry');
+  }
+  for (const status of [401, 404, 429, 503]) assert.equal(validate(result('Done'), status).action, 'retry');
+  assert.equal(validate(result('Question', { questions: [] })).action, 'retry');
+  assert.equal(validate(result('Stuck', { errors: [' '] })).action, 'retry');
+  assert.equal(validate(result('Done', { summary: null })).action, 'retry');
+  assert.deepEqual(next('Is Interim Result'), ['Store Runner Progress']);
+  assert.deepEqual(next('Store Runner Progress'), [loop]);
+  assert.deepEqual(Object.keys(node('Store Runner Progress').parameters.columns.value), ['status']);
+});
+
+test('handles Question and Stuck with owner-only, run-specific comment deduplication', () => {
+  for (const [status, target, detail] of [
+    ['Question', 'Waiting for you', 'Which option?'], ['Stuck', 'Stuck', 'A test failed.'],
+  ]) {
+    const data = validate(result(status));
+    const first = plan(data);
+    assert.equal(first.action, 'comment');
+    assert.equal(first.target, target);
+    assert.equal(first.commentExists, false);
+    assert.ok(first.commentBody.includes(detail));
+    assert.equal(plan(data, [building, comment(first.commentBody, 'outsider')]).commentExists, false);
+    assert.equal(plan(data, [building, comment(first.commentBody)]).commentExists, true);
+    assert.deepEqual(refresh(first).labels, ['bug', target]);
+  }
+});
+
+test('protects newer task states and validates issue ownership before handling', () => {
+  const done = validate(result('Done'));
+  const first = plan(done);
+  assert.equal(first.action, 'pr');
+  assert.deepEqual(refresh(first).labels, ['bug', 'Your QA']);
+  assert.equal(plan(done, [building], { ...issue, user: { login: 'outsider' } }).action, 'retry');
+  assert.equal(plan(done, [building], { ...issue, pull_request: {} }).action, 'retry');
+  assert.equal(plan(done, [building], { ...issue, number: 21 }).action, 'retry');
+  assert.equal(plan({ ...done, superseded: true }).action, 'ack');
+  assert.equal(plan(done, [building], { ...issue, labels: labels('Approved', 'bug') }).action, 'ack');
+  assert.equal(plan(done, [], issue).action, 'retry');
+  const retryCycle = [building, statusEvent('Building', '2026-12-01T10:01:00Z', 'unlabeled'),
+    statusEvent('Building', '2026-12-01T10:02:00Z')];
+  assert.equal(plan(done, retryCycle).action, 'ack');
+  assert.equal(refresh(first, retryCycle).action, 'ack');
+  assert.equal(refresh(first, [building], { ...issue, labels: labels('Done', 'bug') }).labels, undefined);
+  assert.equal(plan(done, [building, statusEvent('Approved', building.created_at, 'unlabeled')]).action, 'pr');
+});
+
+test('reuses an existing same-repository PR and creates only for a branch with changes', () => {
+  const done = plan(validate(result('Done')));
+  const pull = { state: 'open', head: { ref: 'issue-18', repo: { full_name: repository } },
+    base: { ref: 'main', repo: { full_name: repository } } };
+  const choose = (...pulls) => run('Plan Pull Request', pulls.map(value => response(value)),
+    { 'Plan Result Handling': done })[0];
+  assert.equal(choose([], [pull]).prAction, 'reuse');
+  const marked = { ...pull, state: 'closed', body: done.marker + '\n\nSummary' };
+  assert.equal(choose([marked]).prAction, 'reuse');
+  assert.equal(choose([{ ...pull, head: { ...pull.head, repo: { full_name: 'someone/fork' } } }]).prAction, 'compare');
+  assert.equal(choose([{ ...pull, base: { ...pull.base, ref: 'other' } }]).prAction, 'compare');
+  const context = { 'Plan Pull Request': choose([]) };
+  const compare = (body, status) => run('Plan Comparison', [response(body, status)], context)[0];
+  assert.equal(compare({ ahead_by: 1, files: [{}] }).comparison, 'create');
+  assert.equal(compare({ ahead_by: 0 }).comparison, 'empty');
+  assert.equal(compare({ ahead_by: 1, files: [] }).comparison, 'empty');
+  assert.equal(compare({}, 404).comparison, 'missing');
+  assert.equal(compare({}, 503).comparison, 'retry');
+  assert.equal(compare({ ahead_by: 1 }).comparison, 'retry');
+  const create = node('Create Pull Request').parameters;
+  assert.equal(evaluate(create.url, done), 'https://api.github.com/repos/' + repository + '/pulls');
+  assert.deepEqual(JSON.parse(evaluate(create.body, done)), {
+    title: 'Implement issue-18', head: 'issue-18', base: 'main', body: done.marker + '\n\n' + done.summary,
+  });
+  assert.throws(() => evaluate(create.url, done, {}, 32), /acquire the task lock/);
+});
+
+test('a Done result without branch changes stays Stuck across retries', () => {
+  const done = validate(result('Done'));
+  const initial = plan(done);
+  const [fallback] = run('Prepare No Changes Comment', [initial], { 'Plan Comparison': initial });
+  assert.equal(fallback.target, 'Stuck');
+  assert.equal(fallback.effectiveStatus, 'Stuck');
+  assert.match(fallback.commentBody, /issue-18 til main/);
+  const events = [building, comment(fallback.commentBody)];
+  assert.equal(plan(done, events).commentExists, true);
+  assert.deepEqual(refresh(fallback, events).labels, ['bug', 'Stuck']);
+  const after = plan(done, events, { ...issue, labels: labels('Stuck', 'bug') });
+  assert.equal(after.action, 'ack');
+  assert.equal(after.effectiveStatus, 'Stuck');
+});
+
+test('acknowledges only after GitHub work and persists completion only on verified ACK', () => {
+  const finished = plan(validate(result('Done')));
+  const ack = node('Acknowledge Runner Result').parameters;
+  assert.equal(ack.method, 'POST');
+  assert.equal(evaluate(ack.url, finished), 'http://host.docker.internal:8765/tasks/' + runId + '/ack');
+  const verify = (body, statusCode) => run('Validate Acknowledgement', [response(body, statusCode)],
+    { 'Prepare Acknowledgement': finished })[0];
+  assert.equal(verify(result('Done')).acknowledgement, 'retry');
+  assert.equal(verify(result('Done', { acknowledged: true }), 503).acknowledgement, 'retry');
+  assert.equal(verify(result('Done', { acknowledged: true, branch: 'other' })).acknowledgement, 'retry');
+  assert.equal(verify(result('Done', { acknowledged: true })).acknowledgement, 'confirmed');
+  assert.deepEqual(next('Update Issue Status'), ['Restore Acknowledgement']);
+  assert.deepEqual(next('Post Result Comment'), ['Restore Comment Transition']);
+  assert.deepEqual(next('Create Pull Request'), ['Prepare QA Transition']);
+  assert.deepEqual(next('Result Acknowledged'), ['Mark Result Processed']);
+  assert.deepEqual(next('Result Acknowledged', 1), [loop]);
+  assert.equal(node('Mark Result Processed').parameters.columns.value.result_processed, true);
+});
+
+test('uses portable setup, shared lock, and resumes after transport or API failures', () => {
+  assert.equal(workflow.settings.errorWorkflow, errorWorkflow.id);
+  assert.equal(workflow.settings.executionOrder, 'v1');
+  assert.deepEqual(node('Schedule Trigger').parameters.rule.interval, [{ field: 'minutes', minutesInterval: 1 }]);
+  assert.deepEqual(next('Schedule Trigger'), ['Acquire Task Lock']);
+  assert.deepEqual(next('Acquire Task Lock'), ['Read Runner Dispatches', 'Release Task Lock']);
+  for (const name of ['Acquire Task Lock', 'Release Task Lock']) assert.equal(node(name).parameters.workflowId.value, lock.id);
+  assert.ok(node('Release Task Lock').position[1] > node('Read Runner Dispatches').position[1]);
+  assert.deepEqual(next(loop, 1), ['Get Runner Result']);
+  for (const name of ['Get Runner Result', 'Acknowledge Runner Result']) {
+    assert.deepEqual(node(name).credentials.httpHeaderAuth, { name: 'Software Factory - Runner' });
+    assert.equal(node(name).parameters.options.redirect.redirect.followRedirects, false);
+  }
+  const writes = [];
+  for (const step of workflow.nodes.filter(step => step.type === 'n8n-nodes-base.httpRequest')) {
+    assert.equal(step.onError, 'continueErrorOutput');
+    assert.deepEqual(next(step.name, 1), [loop]);
+    if (step.parameters.method) writes.push(step.name);
+  }
+  assert.deepEqual(writes, ['Create Pull Request', 'Post Result Comment', 'Update Issue Status', 'Acknowledge Runner Result']);
+  for (const step of workflow.nodes.filter(step => step.type === 'n8n-nodes-base.dataTable')) {
+    assert.equal(step.parameters.dataTableId.value, 'factory_runner_tasks');
+  }
+});
+
+// Walk the exported single-task route with local API fixtures. n8n still owns
+// scheduling, item linking and HTTP transport in a live import.
+function fixtureRun(stored, readHttp) {
+  const [submitted] = run('Select Pending Results', [stored]);
+  if (!submitted) return [];
+  const upstream = { [loop]: submitted };
+  const visited = [];
+  let [current] = next(loop, 1);
+  let values = [submitted];
+  while (current && current !== loop) {
+    assert.ok(visited.length < workflow.nodes.length, 'unexpected route cycle');
+    visited.push(current);
+    const step = node(current);
+    const input = values[0];
+    let output = 0;
+    if (step.type === 'n8n-nodes-base.code') {
+      values = run(current, values, upstream);
+    } else if (step.type === 'n8n-nodes-base.if') {
+      const { leftValue, rightValue } = step.parameters.conditions.conditions[0];
+      output = evaluate(leftValue, input, upstream) === rightValue ? 0 : 1;
+    } else if (step.type === 'n8n-nodes-base.httpRequest') {
+      const { url, body } = step.parameters;
+      const reply = readHttp(current, evaluate(url, input, upstream),
+        body ? JSON.parse(evaluate(body, input, upstream)) : undefined);
+      if (reply === undefined) output = 1;
+      else values = Array.isArray(reply) ? reply : [reply];
+    } else {
+      assert.equal(step.type, 'n8n-nodes-base.dataTable');
+      for (const [field, value] of Object.entries(step.parameters.columns.value)) {
+        stored[field] = typeof value === 'string' ? evaluate(value, input, upstream) : value;
+      }
+      values = [{ ...stored }];
+    }
+    upstream[current] = values[0];
+    [current] = next(current, output);
+  }
+  return visited;
+}
+
+test('resumes after a lost comment response and interrupted acknowledgement', () => {
+  const stored = { ...dispatch };
+  const events = [building];
+  let issueData = issue;
+  let comments = 0;
+  let acknowledgements = 0;
+  const http = (name, _url, body) => {
+    switch (name) {
+      case 'Get Runner Result': return response(result('Question'));
+      case 'Get Linked Issue':
+      case 'Refresh Linked Issue': return response(issueData);
+      case 'Get Issue Timeline':
+      case 'Refresh Issue Timeline': return events.map(event => response([event]));
+      case 'Post Result Comment':
+        comments += 1;
+        events.push(comment(body.body));
+        return undefined; // GitHub applied the write, but n8n did not receive a response.
+      case 'Update Issue Status':
+        issueData = { ...issue, labels: labels(...body.labels) };
+        return response(issueData);
+      case 'Acknowledge Runner Result':
+        acknowledgements += 1;
+        return acknowledgements === 1 ? undefined : response(result('Question', { acknowledged: true }));
+      default: assert.fail('Unexpected step ' + name);
+    }
+  };
+  assert.equal(fixtureRun(stored, http).at(-1), 'Post Result Comment');
+  assert.equal(stored.result_processed, undefined);
+  assert.equal(fixtureRun(stored, http).at(-1), 'Acknowledge Runner Result');
+  assert.deepEqual(issueData.labels, labels('bug', 'Waiting for you'));
+  assert.equal(stored.result_processed, undefined);
+  assert.equal(fixtureRun(stored, http).at(-1), 'Mark Result Processed');
+  assert.equal(stored.result_processed, true);
+  assert.equal(stored.status, 'Question');
+  assert.equal(comments, 1);
+  assert.deepEqual(fixtureRun(stored, http), []);
+});
+
+test('resumes Done after a lost PR response without reopening or acknowledging early', () => {
+  const stored = { ...dispatch };
+  const pulls = [];
+  let issueData = issue;
+  const http = (name, _url, body) => {
+    switch (name) {
+      case 'Get Runner Result': return response(result('Done'));
+      case 'Get Linked Issue':
+      case 'Refresh Linked Issue': return response(issueData);
+      case 'Get Issue Timeline':
+      case 'Refresh Issue Timeline': return response([building]);
+      case 'Find Existing Pull Requests': return response(pulls);
+      case 'Compare Issue Branch': return response({ ahead_by: 1, files: [{}] });
+      case 'Create Pull Request':
+        pulls.push({ body: body.body, state: 'open', head: { ref: body.head, repo: { full_name: repository } },
+          base: { ref: body.base, repo: { full_name: repository } } });
+        return undefined;
+      case 'Update Issue Status':
+        issueData = { ...issue, labels: labels(...body.labels) };
+        return response(issueData);
+      case 'Acknowledge Runner Result': return response(result('Done', { acknowledged: true }));
+      default: assert.fail('Unexpected step ' + name);
+    }
+  };
+  assert.equal(fixtureRun(stored, http).at(-1), 'Create Pull Request');
+  assert.equal(stored.result_processed, undefined);
+  assert.equal(fixtureRun(stored, http).at(-1), 'Mark Result Processed');
+  assert.deepEqual(issueData.labels, labels('bug', 'Your QA'));
+  assert.equal(stored.result_processed, true);
+  assert.equal(pulls.length, 1);
+});
