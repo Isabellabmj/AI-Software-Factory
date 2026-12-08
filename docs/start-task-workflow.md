@@ -20,8 +20,18 @@ Et nyt issue skal være oprettet af Isabellabmj. Den seneste hændelse for label
 | `status` | String | `Pending`, `Rejecting`, `Rejected` eller den seneste status modtaget fra Runneren |
 | `run_id` | String | Runnerens Run ID. Tom før accept og ved permanent afvisning |
 | `rejection_reason` | String | Workflowets forklaring ved en permanent afvisning |
+| `result_processed` | Boolean | Collect Results har kvitteret for den afsluttede kørsel |
+| `resume_answer` | String | Refine Tasks gemte svar og input til genoptagelse på den afsluttede Question-række |
 
 Tabellen ligger i n8n's persistente database. Collect Results kan finde accepterede afsendelser på rækker med et udfyldt `run_id` og bruge det som nøgle til Runnerens [resultatendpoint](../runner/README.md#http-contract). Status kan allerede være `Done`, `Question` eller `Stuck`, hvis workflowet genafsendte en tidligere accepteret opgave. `Rejected` betyder, at selve forespørgslen blev afvist og håndteret på GitHub.
+
+## Svar til Coding Agent
+
+Tilføj String-kolonnen `resume_answer` til den eksisterende tabel, og behold rækkerne. Opdatér både [Refine Task](../workflows/refine-task-workflow.json) og Start Task i samme n8n-projekt. Vælg den eksisterende GitHub-credential i de nye GitHub-noder.
+
+Når Collect Results har behandlet et `Question`-resultat og issuet står i `Waiting for you`, bruger Refine Task den første nye, ikke-tomme kommentar fra Isabellabmj efter spørgsmålet. Fabrikkens markerede kommentarer og kommentarer fra GitHub Apps springes over. Skriv svar på alle spørgsmål fra samme kørsel i én kommentar.
+
+Under Task Lock gemmer Refine Task svaret før overgangen til `Approved`. Ved et afbrudt labelskift genbruges det gemte svar. Start Task opretter en ny afsendelsesrække med den tidligere godkendte specifikation og afklaringen, når fabrikken er ledig. Den tidligere Runner-kørsel beholder sit Run ID og sit resultat. Runnerens eksisterende grænse på 64 KiB gælder for det samlede input.
 
 ## Genforsøg og afvisninger
 
