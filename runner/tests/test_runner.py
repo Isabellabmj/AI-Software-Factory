@@ -189,6 +189,14 @@ class LocalGit(unittest.TestCase):
             self.assertEqual(timeout, 1800)
             self.assertFalse(capture)
             self.assertIn(b"Approved fixture specification", data)
+            for instruction in (
+                b"Both questions and errors must be empty arrays.",
+                b"Document non-blocking environment limitations in summary",
+                b"Include at least one question in questions.",
+                b"A real implementation failure occurred.",
+                b"at least one error description in errors.",
+            ):
+                self.assertIn(instruction, data)
             self.assertEqual(args[1:6], ["--ask-for-approval", "never", "exec", "--sandbox", "workspace-write"])
             self.assertIn("--ignore-user-config", args)
             self.assertIn('windows.sandbox="mxc"', args)
@@ -255,6 +263,92 @@ class LocalGit(unittest.TestCase):
         output.write_text('{"status":"Done","summary":"ok","questions":[],"errors":["failed"]}')
         with self.assertRaises(CommandError):
             read_result(output)
+
+    def test_invalid_agent_result_is_returned_as_stuck_without_publishing(self):
+        self.agent_result = dict(DONE, errors=["secret-agent-output"])
+        store = Store(self.root / "tasks.sqlite3")
+        wake, stop = Event(), Event()
+        client = create_app(store, KEY, wake.set).test_client()
+        headers = {"X-API-Key": KEY}
+        response = client.post("/tasks", headers=headers, json={
+            "issue_id": 12, "specification": "Approved fixture specification",
+        })
+        self.assertEqual(response.status_code, 202)
+
+        def develop(task):
+            try:
+                return Development(self.config, SimpleNamespace(run=self.invoke))(task)
+            finally:
+                stop.set()
+
+        worker_loop(store, develop, wake, stop)
+        result = client.get(response.headers["Location"], headers=headers).json
+        self.assertEqual(result["status"], "Stuck")
+        self.assertEqual(result["errors"], ["Codex result with status Done requires empty questions and errors arrays"])
+        self.assertEqual(result["questions"], [])
+        self.assertNotIn("secret-agent-output", json.dumps(result))
+        self.assertFalse(any(name in ("Git stage", "Git commit", "Git push") for name, _ in self.commands))
+
+
+class ResultValidation(unittest.TestCase):
+    def test_reports_read_encoding_and_json_errors_without_raw_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "result.json"
+            with self.assertRaisesRegex(CommandError, "file could not be read"):
+                read_result(path)
+            for content, rule in [
+                (b"\xff", "encoded as UTF-8"),
+                (b"secret-agent-output", "valid JSON"),
+            ]:
+                with self.subTest(rule=rule):
+                    path.write_bytes(content)
+                    with self.assertRaisesRegex(CommandError, rule) as raised:
+                        read_result(path)
+                    self.assertNotIn("secret-agent-output", str(raised.exception))
+
+    def test_invalid_results_identify_the_existing_rule(self):
+        cases = [
+            ([], "JSON object"),
+            *[({key: value for key, value in DONE.items() if key != field},
+               f"missing required field '{field}'") for field in DONE],
+            (dict(DONE, **{"secret-agent-output": True}), "unexpected fields"),
+            (dict(DONE, status="secret-agent-output"), "status must be Done, Question, or Stuck"),
+            (dict(DONE, summary=4), "summary must be a nonblank string"),
+            (dict(DONE, summary=" \t"), "summary must be a nonblank string"),
+            *[(dict(DONE, **{field: value}), f"{field} {rule}")
+              for field in ("questions", "errors")
+              for value, rule in [
+                  ("secret-agent-output", "must be an array"),
+                  ([3], "entries must be nonblank strings"),
+                  ([" "], "entries must be nonblank strings"),
+              ]],
+            (dict(DONE, questions=["Why?"]), "Done requires empty questions and errors arrays"),
+            (dict(DONE, errors=["secret-agent-output"]), "Done requires empty questions and errors arrays"),
+            (dict(DONE, status="Question"), "Question requires at least one question"),
+            (dict(DONE, status="Stuck"), "Stuck requires at least one error description"),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "result.json"
+            for result, rule in cases:
+                with self.subTest(rule=rule):
+                    path.write_text(json.dumps(result), encoding="utf-8")
+                    with self.assertRaisesRegex(CommandError, rule) as raised:
+                        read_result(path)
+                    self.assertNotIn("secret-agent-output", str(raised.exception))
+
+    def test_valid_results_are_returned_unchanged(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "result.json"
+            for result in [
+                dict(DONE, summary="Implemented. The live n8n instance was unavailable for testing."),
+                QUESTION,
+                dict(QUESTION, errors=["Context for the question"]),
+                dict(DONE, status="Stuck", errors=["Implementation failed"]),
+                dict(QUESTION, status="Stuck", errors=["Implementation failed"]),
+            ]:
+                with self.subTest(status=result["status"]):
+                    path.write_text(json.dumps(result), encoding="utf-8")
+                    self.assertEqual(read_result(path), result)
 
 
 @unittest.skipUnless(os.name == "nt", "requires Windows Job Objects")

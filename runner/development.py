@@ -47,18 +47,38 @@ def read_result(path):
     try:
         with path.open(encoding="utf-8") as file:
             result = json.loads(file.read(65537))
-    except (OSError, ValueError) as error:
-        raise CommandError("Codex did not return valid structured output") from error
-    if (not isinstance(result, dict) or set(result) != set(RESULT_SCHEMA["required"]) or
-            result["status"] not in ("Done", "Question", "Stuck") or
-            not isinstance(result["summary"], str) or not result["summary"].strip() or
-            any(not isinstance(result[key], list) or
-                any(not isinstance(line, str) or not line.strip() for line in result[key])
-                for key in ("questions", "errors")) or
-            (result["status"] == "Question" and not result["questions"]) or
-            (result["status"] == "Stuck" and not result["errors"]) or
-            (result["status"] == "Done" and (result["questions"] or result["errors"]))):
-        raise CommandError("Codex returned an invalid result")
+    except OSError:
+        raise CommandError("Codex result file could not be read") from None
+    except UnicodeError:
+        raise CommandError("Codex result must be encoded as UTF-8") from None
+    except ValueError:
+        raise CommandError("Codex result must contain valid JSON") from None
+
+    if not isinstance(result, dict):
+        raise CommandError("Codex result must be a JSON object")
+    for field in RESULT_SCHEMA["required"]:
+        if field not in result:
+            raise CommandError(f"Codex result is missing required field '{field}'")
+    if set(result) != set(RESULT_SCHEMA["required"]):
+        raise CommandError("Codex result must not contain unexpected fields")
+
+    status = result["status"]
+    if status not in ("Done", "Question", "Stuck"):
+        raise CommandError("Codex result status must be Done, Question, or Stuck")
+    if not isinstance(result["summary"], str) or not result["summary"].strip():
+        raise CommandError("Codex result summary must be a nonblank string")
+    for field in ("questions", "errors"):
+        if not isinstance(result[field], list):
+            raise CommandError(f"Codex result {field} must be an array")
+        if any(not isinstance(line, str) or not line.strip() for line in result[field]):
+            raise CommandError(f"Codex result {field} entries must be nonblank strings")
+
+    if status == "Done" and (result["questions"] or result["errors"]):
+        raise CommandError("Codex result with status Done requires empty questions and errors arrays")
+    if status == "Question" and not result["questions"]:
+        raise CommandError("Codex result with status Question requires at least one question")
+    if status == "Stuck" and not result["errors"]:
+        raise CommandError("Codex result with status Stuck requires at least one error description")
     return result
 
 
@@ -138,8 +158,12 @@ class Development:
             cwd=work, env=agent_env, scratch=directory, name="Codex", timeout=AGENT_TIMEOUT, capture=False,
             data=("Implement the approved specification below in this isolated workspace. "
                   "Use only local files and available sandboxed tools. Do not commit, push, "
-                  "or create, approve, or merge pull requests. Report Done only when implementation "
-                  "is complete, Question when clarification is needed, or Stuck on failure.\n\n"
+                  "or create, approve, or merge pull requests. Follow these result rules:\n"
+                  "- Done: The implementation is complete. Both questions and errors must be empty arrays. "
+                  "Document non-blocking environment limitations in summary, including unavailable tests.\n"
+                  "- Question: Clarification is needed. Include at least one question in questions.\n"
+                  "- Stuck: A real implementation failure occurred. Include at least one error "
+                  "description in errors.\n\n"
                   + specification).encode("utf-8"),
         )
         result = read_result(output)
