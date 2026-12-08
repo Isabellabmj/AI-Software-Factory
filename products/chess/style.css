@@ -1,0 +1,78 @@
+:root {
+  color-scheme: dark;
+  font-family: system-ui, sans-serif;
+  background: #182521;
+  color: #fbf3e8;
+}
+
+body {
+  margin: 0;
+  padding: clamp(1rem, 5vw, 3rem);
+}
+
+main {
+  max-width: 34rem;
+  margin-inline: auto;
+}
+
+header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+h1 {
+  margin: 0;
+  font-family: Georgia, serif;
+  font-size: clamp(2.5rem, 8vw, 4rem);
+}
+
+p {
+  line-height: 1.5;
+}
+
+#turn {
+  margin: 0;
+  font-weight: 650;
+}
+
+#board {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  border: 0.3rem solid #384b42;
+}
+
+.square {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: #e9d8b8;
+  color: #151a16;
+  font: clamp(1rem, 7vw, 3rem) / 1 "Segoe UI Symbol", "DejaVu Sans", sans-serif;
+  cursor: pointer;
+}
+
+.square.dark {
+  background: #658274;
+}
+
+.square[data-color="white"] {
+  color: #fffaf0;
+  -webkit-text-stroke: 1px #343c32;
+}
+
+.square[aria-pressed="true"] {
+  background: #edb952;
+  box-shadow: inset 0 0 0 2px #382a13;
+}
+
+.square:focus-visible {
+  outline: 3px solid #151a16;
+  outline-offset: -5px;
+}
