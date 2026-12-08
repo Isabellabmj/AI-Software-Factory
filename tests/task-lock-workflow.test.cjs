@@ -315,7 +315,8 @@ test('Start Task serializes its existing Building check with the status write', 
   assert.equal(buildingCheck.alwaysOutputData, true);
   assert.equal(buildingCheck.parameters.getRepositoryIssuesFilters.labels, 'Building');
   assert.deepEqual(successors(start, 'Check Building Tasks'), ['Is Factory Available']);
-  assert.deepEqual(successors(start, 'Is Factory Available'), ['Get Approval Timeline']);
+  assert.deepEqual(successors(start, 'Is Factory Available'), ['Restore Approved Tasks']);
+  assert.deepEqual(successors(start, 'Restore Approved Tasks'), ['Get Approval Timeline']);
   assert.deepEqual(successors(start, 'Is Factory Available', 1), []);
   assert.deepEqual(successors(start, 'Get Approval Timeline'), ['Select Task']);
   assert.deepEqual(successors(start, 'Select Task'), ['Persist Dispatch']);

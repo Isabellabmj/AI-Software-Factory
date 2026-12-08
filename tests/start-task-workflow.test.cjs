@@ -13,8 +13,8 @@ function run(name, items, upstream = {}) {
   );
 }
 function evaluate(expression, json, dispatch) {
-  return new Function('$json', '$', 'return ' + expression.slice(3, -2))(
-    json, () => ({ first: () => item(dispatch) }),
+  return new Function('$json', '$', '$execution', 'return ' + expression.slice(3, -2))(
+    json, () => ({ first: () => item(dispatch) }), { id: 31 },
   );
 }
 
@@ -27,9 +27,39 @@ const first = '[AI-REFINEMENT]\nFirst';
 const latest = '[AI-REFINEMENT]\r\nLatest specification  \n';
 function select(pages, issues = pages.map(() => issue)) {
   return run('Select Task', pages.map(body => ({ body })), {
-    'Validate Author': { itemMatching: index => item(issues[index]) },
+    'Restore Approved Tasks': { itemMatching: index => item(issues[index]) },
   });
 }
+
+test('restores every approved issue after an empty Building check and fetches its own timeline', () => {
+  const available = {};
+  const [condition] = node('Is Factory Available').parameters.conditions.conditions;
+  assert.equal(evaluate(condition.leftValue, available), condition.rightValue);
+  const url = node('Get Approval Timeline').parameters.url;
+  const lockOwner = { owner: '31' };
+  assert.match(evaluate(url, available, lockOwner), /\/issues\/undefined\/timeline/);
+
+  assert.deepEqual(next('Is Factory Available'), ['Restore Approved Tasks']);
+  assert.deepEqual(next('Restore Approved Tasks'), ['Get Approval Timeline']);
+  assert.deepEqual(next('Is Factory Available', 1), []);
+  const second = { ...issue, number: 20 };
+  const restored = run('Restore Approved Tasks', [available], {
+    'Validate Author': {
+      all: output => {
+        assert.equal(output, 0);
+        return [second, { ...issue, number: 3, pull_request: {} }, issue].map(item);
+      },
+    },
+  });
+  assert.deepEqual(restored.map(({ json }) => evaluate(url, json, lockOwner)), [
+    'https://api.github.com/repos/Isabellabmj/AI-Software-Factory/issues/20/timeline?per_page=100',
+    'https://api.github.com/repos/Isabellabmj/AI-Software-Factory/issues/12/timeline?per_page=100',
+  ]);
+  const pages = [[comment(first), approval()], [comment(latest)], [approval()]];
+  assert.deepEqual(select(pages, [restored[0].json, restored[1].json, restored[1].json]), [
+    item({ issue_number: 12, branch: 'issue-12', specification: latest }),
+  ]);
+});
 
 test('selects the most recent owner specification at approval across timeline pages', () => {
   assert.deepEqual(select([
