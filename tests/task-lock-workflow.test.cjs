@@ -236,6 +236,7 @@ test('release runs once after successful task branches or zero items', () => {
     [track, ['Select Pull Request Activity']],
   ]) {
     for (const outputs of [{}, Object.fromEntries(emptyNodes.map(name => [name, []]))]) {
+      if (workflow === start) outputs['Has Unfinished Dispatch'] = [1];
       const trace = traceBranches(workflow, outputs);
       assert.equal(trace.at(-1), 'Release Task Lock');
       assert.equal(trace.filter(name => name === 'Release Task Lock').length, 1);
@@ -314,9 +315,13 @@ test('Start Task serializes its existing Building check with the status write', 
   assert.equal(buildingCheck.alwaysOutputData, true);
   assert.equal(buildingCheck.parameters.getRepositoryIssuesFilters.labels, 'Building');
   assert.deepEqual(successors(start, 'Check Building Tasks'), ['Is Factory Available']);
-  assert.deepEqual(successors(start, 'Is Factory Available'), ['Select Task']);
+  assert.deepEqual(successors(start, 'Is Factory Available'), ['Restore Approved Tasks']);
+  assert.deepEqual(successors(start, 'Restore Approved Tasks'), ['Get Approval Timeline']);
   assert.deepEqual(successors(start, 'Is Factory Available', 1), []);
-  assert.deepEqual(successors(start, 'Select Task'), ['Set Building']);
+  assert.deepEqual(successors(start, 'Get Approval Timeline'), ['Select Task']);
+  assert.deepEqual(successors(start, 'Select Task'), ['Persist Dispatch']);
+  assert.deepEqual(successors(start, 'Persist Dispatch'), ['Prepare Dispatch']);
+  assert.deepEqual(successors(start, 'Already Building', 1), ['Set Building']);
   const contenders = await race(db.path, ['21', '22'].map(owner => statement(claim, owner, 'unlocked')));
   assert.equal(contenders.filter(Boolean).length, 1);
   const issues = [{ status: 'Approved' }, { status: 'Approved' }];

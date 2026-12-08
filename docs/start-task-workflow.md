@@ -1,0 +1,43 @@
+# Start Task Workflow
+
+Workflowet kører hvert minut under den fælles [Task Lock](task-lock.md). Det genoptager først en uafsluttet afsendelse. Ellers kontrollerer det, om et åbent issue allerede har labelen `Building`, og vælger det ældste kvalificerede `Approved` issue efter issue-nummer.
+
+Et nyt issue skal være oprettet af Isabellabmj. Den seneste hændelse for labelen `Approved` i GitHub-tidslinjen skal være en tilføjelse foretaget af Isabellabmj. Workflowet bruger hele den seneste kommentar fra Isabellabmj med præfikset `[AI-REFINEMENT]` før godkendelsen, inklusive eventuelt checkpoint og oprindelige linjeskift. Hvis kommentaren er redigeret efter godkendelsen, skal labelen fjernes og sættes igen af Isabellabmj. Ved en godkendelse uden en specifikationskommentar afviser Runneren den tomme specifikation.
+
+## Opsætning i n8n
+
+1. Konfigurer den fælles Task Lock og det tilhørende Error Workflow som beskrevet i [Task Lock](task-lock.md).
+2. Opret Data Table `factory_runner_tasks` i samme n8n-projekt. Start med en tom tabel og opret kolonnerne nedenfor. n8n tilføjer selv rækkens `id`.
+3. Importér [workflowet](../workflows/start-task-workflow.json), og kontrollér forbindelserne til Task Lock Workflow, Error Workflow og GitHub-credentialen. GitHub-credentialen bruges også til at læse tidslinjen og skrive labels og kommentarer.
+4. Vælg den eksisterende Header Auth-credential `Software Factory - Runner` i **Submit to Runner**. Credentialens header skal hedde `X-API-Key`. Workflowet sender en JSON-body med `issue_id` og `specification` til `http://host.docker.internal:8765/tasks`.
+5. Gennemfør Human QA med testopgaver, før den importerede version erstatter den eksisterende planlagte kørsel.
+
+| Kolonne | Type | Indhold |
+| --- | --- | --- |
+| `issue_number` | Number | GitHub-issue-nummer |
+| `branch` | String | Runnerens branch `issue-N` |
+| `specification` | String | Den præcise afsendte specifikation |
+| `status` | String | `Pending`, `Rejecting`, `Rejected` eller den seneste status modtaget fra Runneren |
+| `run_id` | String | Runnerens Run ID. Tom før accept og ved permanent afvisning |
+| `rejection_reason` | String | Workflowets forklaring ved en permanent afvisning |
+
+Tabellen ligger i n8n's persistente database. Collect Results kan finde accepterede afsendelser på rækker med et udfyldt `run_id` og bruge det som nøgle til Runnerens [resultatendpoint](../runner/README.md#http-contract). Status kan allerede være `Done`, `Question` eller `Stuck`, hvis workflowet genafsendte en tidligere accepteret opgave. `Rejected` betyder, at selve forespørgslen blev afvist og håndteret på GitHub.
+
+## Genforsøg og afvisninger
+
+- Workflowet opretter en `Pending` række, inden det sætter `Building` og kontakter Runneren. Rækken indeholder de værdier, der skal genbruges ved genforsøg.
+- Ved forbindelsesfejl, timeout, midlertidige HTTP-fejl eller en optaget Runner forbliver rækken `Pending`. Næste planlagte kørsel prøver igen med samme request body, også hvis opgaven allerede er `Building`. Et andet åbent `Building` issue sætter genforsøget på pause.
+- Hvis Runneren har accepteret opgaven, men n8n afbrydes inden lagring, giver samme issue-nummer og specifikation samme Run ID fra Runnerens persistente lager. Både HTTP 202 og 200 gemmer Run ID og Runner-status på den eksisterende række.
+- Ved permanent fejl, f.eks. HTTP 400, 401 eller 403, gemmes forklaringen med status `Rejecting`. Workflowet sætter derefter `Stuck`, skriver en kommentar og afslutter med `Rejected`. En afbrydelse under dette forløb genoptager GitHub-opdateringen. Kommentaren har en markør for tabelrækken, så et genforsøg kan genkende en allerede skrevet kommentar fra Isabellabmj.
+
+## Test
+
+Kør `node --test` og `python -m unittest discover -s runner/tests -v`. Node-testene dækker valg af godkendt specifikation, de relevante workflow-forbindelser, uændret request body ved genforsøg og accept eller afvisning af Runner-svar. Runnerens API-tests dækker blandt andet dubletter og persistens.
+
+Ved Human QA skal Isabellabmj importere workflowet og kontrollere følgende i n8n.
+
+1. Godkend et testissue med flere specifikationskommentarer. Kontrollér den valgte kommentar, `Building`, og at tabellen indeholder issue-nummer, branch, præcis specifikation, status og Run ID.
+2. Afprøv en godkendelse fra en anden bruger og et allerede åbent `Building` issue. Kontrollér, at der ikke afsendes en ny opgave.
+3. Afprøv en utilgængelig eller optaget Runner og kontrollér, at samme række og request body bruges næste minut. Afbryd en kørsel efter en accepteret afsendelse og før **Store Run ID**. Kontrollér, at genforsøget på det nuværende `Building` issue gemmer Runnerens oprindelige Run ID.
+4. Afprøv en ugyldig specifikation og en forkert API-nøgle i et testmiljø. Kontrollér `Stuck`, forklaringen i issue-kommentaren og `Rejected` i tabellen.
+5. Genstart n8n og kontrollér, at tabellen fortsat indeholder rækkerne, og at **Release Task Lock** frigiver låsen efter håndterede forsøg.
