@@ -1,0 +1,17 @@
+# Skak
+
+Åbn `index.html` direkte i en browser. Spillet kører lokalt uden server, installation eller eksterne biblioteker.
+
+To spillere deler samme computer. Hvid starter. Vælg en af dine brikker, og vælg derefter et tomt felt eller et felt med en modstanders brik. Ved en flytning til et felt med en modstanders brik fjernes modstanderens brik. Derefter skifter turen. Du kan vælge en anden af dine brikker eller trykke på den valgte brik igen for at ophæve valget. Med tastatur bruges Tab til at skifte felt og Enter eller mellemrum til at vælge.
+
+Denne grundversion lader dig flytte til ethvert tomt felt eller felt med en modstanders brik. Brikkernes bevægelsesregler, skak, skakmat og specialregler hører til en senere version.
+
+## Automatiserede tests
+
+Brug Node.js 18 eller nyere. Kør fra workspace-roden:
+
+```sh
+node --test products/chess/game.test.js
+```
+
+Testene dækker startpositioner, valg, flytninger, erobring, turskifte og opdatering af grænsefladen. Grænsefladetesten kører browserens scripts med en simuleret DOM.
