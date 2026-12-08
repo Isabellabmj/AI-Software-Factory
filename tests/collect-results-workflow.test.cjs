@@ -1,326 +1,311 @@
 const assert = require('node:assert/strict');
-const { test } = require('node:test');
+const test = require('node:test');
 const workflow = require('../workflows/collect-results-workflow.json');
+const lock = require('../workflows/task-lock-workflow.json');
+const errorWorkflow = require('../workflows/task-lock-error-workflow.json');
 
-const nodes = new Map(workflow.nodes.map(node => [node.name, node]));
+const owner = 'Isabellabmj';
+const repository = owner + '/AI-Software-Factory';
 const runId = 'a'.repeat(32);
-const repository = 'Isabellabmj/AI-Software-Factory';
-const dispatchTime = '2026-12-01T10:00:00.500Z';
-const event = (type, name, created_at = '2026-12-01T10:00:00Z') => ({
-  event: type, label: { name }, created_at,
+const loop = 'For Each Runner Task';
+const node = name => workflow.nodes.find(candidate => candidate.name === name);
+const next = (name, output = 0) => workflow.connections[name]?.main[output]?.map(edge => edge.node) ?? [];
+const item = json => ({ json });
+const get = (name, upstream) => {
+  const json = name === 'Acquire Task Lock' ? { owner: '31' } : upstream[name];
+  assert.ok(json, 'missing upstream fixture for ' + name);
+  return { first: () => item(json), item: item(json), itemMatching: () => item(json) };
+};
+const run = (name, values, upstream = {}) => new Function('$input', '$', node(name).parameters.jsCode)(
+  { all: () => values.map(item), first: () => item(values[0]) }, name => get(name, upstream),
+).map(({ json }) => json);
+const evaluate = (expression, json, upstream = {}, executionId = 31) =>
+  new Function('$json', '$', '$execution', 'return (' + expression.slice(3, -2) + ')')(
+    json, name => get(name, upstream), { id: executionId },
+  );
+const dispatch = { id: 8, issue_number: 18, branch: 'issue-18', run_id: runId,
+  status: 'Queued', createdAt: '2026-12-01T10:00:00.500Z' };
+const [task] = run('Select Pending Results', [dispatch]);
+const response = (body, statusCode = 200) => ({ statusCode, body });
+const result = (status, overrides = {}) => ({
+  issue_id: 18, branch: 'issue-18', run_id: runId, status, summary: 'Implementation summary',
+  questions: status === 'Question' ? ['Which option?'] : [],
+  errors: status === 'Stuck' ? ['A test failed.'] : [], acknowledged: false, ...overrides,
 });
-const items = (...values) => values.map(json => ({ json }));
-const compile = expression => new Function('$', '$json', '$execution', 'return (' + expression.slice(4, -2) + ')');
+const validate = (body, statusCode) => run('Validate Runner Result', [response(body, statusCode)], { [loop]: task })[0];
+const labels = (...names) => names.map(name => ({ name }));
+const issue = { number: 18, state: 'open', user: { login: owner }, labels: labels('Building', 'bug') };
+const statusEvent = (name, created_at = '2026-12-01T10:00:00Z', event = 'labeled') =>
+  ({ event, created_at, label: { name } });
+const building = statusEvent('Building');
+const comment = (body, login = owner) => ({ event: 'commented', body, user: { login } });
+const plan = (task, events = [building], issueData = issue) =>
+  run('Plan Result Handling', events.map(event => response([event])), {
+    'Validate Runner Result': task, 'Get Linked Issue': response(issueData),
+  })[0];
+const refresh = (task, events = [building], issueData = issue) =>
+  run('Plan Issue Status', events.map(event => response([event])), {
+    'Prepare Status Update': task, 'Refresh Linked Issue': response(issueData),
+  })[0];
 
-function fixture(status = 'Done') {
-  const task = { id: 1, issue_number: 18, branch: 'issue-18', run_id: runId, status: 'Queued', createdAt: dispatchTime };
-  const result = {
-    issue_id: 18, branch: 'issue-18', run_id: runId, status,
-    questions: ['Hvilket format?'], errors: ['Kunne ikke bygge'], acknowledged: false,
-  };
-  const issue = { state: 'open', user: { login: 'Isabellabmj' }, labels: [{ name: 'Building' }, { name: 'bug' }] };
-  return {
-    task, result, issue, rows: [task],
-    events: [event('unlabeled', 'Approved'), event('labeled', 'Building')],
-    pulls: [], comments: [], calls: [], failures: {}, branchStatus: 200, ahead: 1, files: [{}],
-  };
-}
+test('selects durable dispatches once per run and detects newer attempts', () => {
+  const [older, nextAttempt] = run('Select Pending Results', [
+    { ...dispatch, id: 7 }, dispatch,
+    { ...dispatch, id: 9, run_id: 'b'.repeat(32), status: 'Done' },
+    { ...dispatch, id: 10, issue_number: 22, branch: 'issue-22', run_id: 'c'.repeat(32), result_processed: true },
+    { ...dispatch, id: 11, issue_number: 23, branch: 'main', run_id: 'd'.repeat(32) },
+    { ...dispatch, id: 12, issue_number: 24, branch: 'issue-24', run_id: '' },
+  ]);
+  assert.deepEqual([older.id, older.superseded, nextAttempt.id, nextAttempt.superseded], [8, true, 9, false]);
+  assert.deepEqual(run('Select Pending Results', [{ ...dispatch, result_processed: true }]), []);
+});
 
-// Walk the exported node graph, executing its Code nodes and expressions with
-// mocked n8n item lookups, Data Table operations and HTTP responses.
-function run(state) {
-  const execution = { id: '7' };
-  const lookup = (history, name) => {
-    assert.ok(history.has(name), 'Missing linked item for ' + name);
-    const [item] = history.get(name);
-    return { first: () => item, itemMatching: () => item, item };
-  };
-  const evaluate = (value, input, history) => typeof value === 'string' && value.startsWith('={{ ')
-    ? compile(value)(name => lookup(history, name), input[0]?.json, execution)
-    : value;
-
-  function walk(name, input, history) {
-    if (!input.length || name === 'Process Tasks' && history.has(name)) return;
-    const node = nodes.get(name);
-    const p = node.parameters;
-    const type = node.type.split('.').at(-1);
-    const children = workflow.connections[name]?.main ?? [];
-    function advance(output, values) {
-      const next = new Map(history).set(name, values);
-      for (const edge of children[output] ?? []) walk(edge.node, values, next);
-    }
-
-    if (type === 'splitInBatches') {
-      for (const item of input) advance(1, [item]);
-      return;
-    }
-    if (type === 'if') {
-      advance(evaluate(p.conditions.conditions[0].leftValue, input, history) ? 0 : 1, input);
-      return;
-    }
-    let response;
-    try {
-      switch (type) {
-        case 'scheduleTrigger':
-          response = input;
-          break;
-        case 'executeWorkflow':
-          state.calls.push(name);
-          response = state.lockDenied && name === 'Acquire Task Lock' ? [] : items({ owner: execution.id });
-          break;
-        case 'code':
-          response = new Function('$input', '$', '$execution', p.jsCode)(
-            { all: () => input, first: () => input[0] }, key => lookup(history, key), execution,
-          );
-          break;
-        case 'dataTable': {
-          if (p.operation === 'get') {
-            response = items(...structuredClone(state.rows));
-            break;
-          }
-          const [id, runId] = p.filters.conditions.map(condition => evaluate(condition.keyValue, input, history));
-          const row = state.rows.find(row => row.id === id && row.run_id === runId);
-          assert.ok(row);
-          for (const [key, value] of Object.entries(p.columns.value)) row[key] = evaluate(value, input, history);
-          response = items(structuredClone(row));
-          break;
-        }
-        case 'httpRequest':
-          response = request(state, name, p.method, evaluate(p.url, input, history),
-            p.body && JSON.parse(evaluate(p.body, input, history)));
-          break;
-        default:
-          assert.fail(type);
-      }
-    } catch (error) {
-      if (node.onError !== 'continueErrorOutput' || error instanceof assert.AssertionError) throw error;
-      state.calls.push('Retry ' + name);
-      advance(1, items({ error: error.message }));
-      return;
-    }
-    advance(0, response);
+test('validates Runner identity and updates only local progress for Queued and Running', () => {
+  assert.equal(validate(result('Queued')).action, 'retry'); // Unchanged.
+  const running = validate(result('Running'));
+  assert.equal(running.action, 'interim');
+  assert.equal(running.status, 'Running');
+  const [queued] = run('Validate Runner Result', [response(result('Queued'))],
+    { [loop]: { ...task, storedStatus: 'Pending' } });
+  assert.equal(queued.action, 'interim');
+  for (const mismatch of [{ run_id: 'b'.repeat(32) }, { issue_id: 19 }, { branch: 'main' }]) {
+    assert.equal(validate(result('Done', mismatch)).action, 'retry');
   }
-  walk('Schedule Trigger', items({}), new Map());
-}
+  for (const status of [401, 404, 429, 503]) assert.equal(validate(result('Done'), status).action, 'retry');
+  assert.equal(validate(result('Question', { questions: [] })).action, 'retry');
+  assert.equal(validate(result('Stuck', { errors: [' '] })).action, 'retry');
+  assert.equal(validate(result('Done', { summary: null })).action, 'retry');
+  assert.deepEqual(next('Is Interim Result'), ['Store Runner Progress']);
+  assert.deepEqual(next('Store Runner Progress'), [loop]);
+  assert.deepEqual(Object.keys(node('Store Runner Progress').parameters.columns.value), ['status']);
+});
 
-function request(state, name, method, url, body) {
-  state.calls.push(name);
-  const response = (body, statusCode = 200) => items({ statusCode, body: structuredClone(body) });
-  const fail = state.failures[name];
-  if (fail) delete state.failures[name];
-  if (fail === 'before') throw new Error('Temporary API failure');
-  let output;
-  switch (name) {
-    case 'Read Issue':
-    case 'Refresh Issue':
-      if (name === 'Refresh Issue' && state.manualStatus) {
-        state.issue.labels = [{ name: 'bug' }, { name: state.manualStatus }];
-        state.events.push(event('labeled', state.manualStatus, '2026-12-01T10:12:00Z'));
-      }
-      output = response(state.issue);
-      break;
-    case 'Read Runner Result':
-      assert.equal(url, 'http://host.docker.internal:8765/tasks/' + state.task.run_id);
-      output = response(state.result);
-      break;
-    case 'Read Status History':
-    case 'Refresh Status History':
-      output = [...response(state.events.slice(0, 1)), ...response(state.events.slice(1))];
-      break;
-    case 'Find Pull Requests':
-      assert.match(url, /state=all&base=main.*head=Isabellabmj:issue-18$/);
-      output = [...response([]), ...response(state.pulls)];
-      break;
-    case 'Read Branch':
-      output = response({}, state.branchStatus);
-      break;
-    case 'Compare Branch':
-      output = response({ ahead_by: state.ahead, files: state.files });
-      break;
-    case 'Create Pull Request':
-      assert.equal(method, 'POST');
-      assert.equal(url, 'https://api.github.com/repos/' + repository + '/pulls');
-      assert.equal(body.head, 'issue-18');
-      assert.equal(body.base, 'main');
-      state.pulls.push({ head: { ref: body.head, repo: { full_name: repository } }, base: { ref: body.base } });
-      output = response(state.pulls.at(-1), 201);
-      break;
-    case 'Find Result Comments':
-      output = [...response([]), ...response(state.comments)];
-      break;
-    case 'Create Result Comment':
-      state.comments.push({ body: body.body, user: { login: 'Isabellabmj' } });
-      output = response(state.comments.at(-1), 201);
-      break;
-    case 'Update Issue Labels':
-      assert.equal(method, 'PATCH');
-      state.issue.labels = body.labels.map(name => ({ name }));
-      output = response(state.issue);
-      break;
-    case 'Acknowledge Runner':
-      assert.equal(method, 'POST');
-      assert.equal(url, 'http://host.docker.internal:8765/tasks/' + state.task.run_id + '/ack');
-      assert.equal(state.task.result_state, 'applied');
-      state.result.acknowledged = true;
-      output = response(state.result);
-      break;
-    default:
-      assert.fail(name);
+test('handles Question and Stuck with owner-only, run-specific comment deduplication', () => {
+  for (const [status, target, detail] of [
+    ['Question', 'Waiting for you', 'Which option?'], ['Stuck', 'Stuck', 'A test failed.'],
+  ]) {
+    const data = validate(result(status));
+    const first = plan(data);
+    assert.equal(first.action, 'comment');
+    assert.equal(first.target, target);
+    assert.equal(first.commentExists, false);
+    assert.ok(first.commentBody.includes(detail));
+    assert.equal(plan(data, [building, comment(first.commentBody, 'outsider')]).commentExists, false);
+    assert.equal(plan(data, [building, comment(first.commentBody)]).commentExists, true);
+    assert.deepEqual(refresh(first).labels, ['bug', target]);
   }
-  if (fail === 'after') throw new Error('Response lost after write');
-  return output;
-}
+});
 
-const labels = state => state.issue.labels.map(label => label.name);
+test('protects newer task states and validates issue ownership before handling', () => {
+  const done = validate(result('Done'));
+  const first = plan(done);
+  assert.equal(first.action, 'pr');
+  assert.deepEqual(refresh(first).labels, ['bug', 'Your QA']);
+  assert.equal(plan(done, [building], { ...issue, user: { login: 'outsider' } }).action, 'retry');
+  assert.equal(plan(done, [building], { ...issue, pull_request: {} }).action, 'retry');
+  assert.equal(plan(done, [building], { ...issue, number: 21 }).action, 'retry');
+  assert.equal(plan({ ...done, superseded: true }).action, 'ack');
+  assert.equal(plan(done, [building], { ...issue, labels: labels('Approved', 'bug') }).action, 'ack');
+  assert.equal(plan(done, [], issue).action, 'retry');
+  const retryCycle = [building, statusEvent('Building', '2026-12-01T10:01:00Z', 'unlabeled'),
+    statusEvent('Building', '2026-12-01T10:02:00Z')];
+  assert.equal(plan(done, retryCycle).action, 'ack');
+  assert.equal(refresh(first, retryCycle).action, 'ack');
+  assert.equal(refresh(first, [building], { ...issue, labels: labels('Done', 'bug') }).labels, undefined);
+  assert.equal(plan(done, [building, statusEvent('Approved', building.created_at, 'unlabeled')]).action, 'pr');
+});
 
-test('shares the minute schedule, lock, error workflow and Runner credential', () => {
-  const start = require('../workflows/start-task-workflow.json');
-  assert.equal(nodes.get('Schedule Trigger').parameters.rule.interval[0].minutesInterval, 1);
-  assert.equal(workflow.settings.errorWorkflow, start.settings.errorWorkflow);
+test('reuses an existing same-repository PR and creates only for a branch with changes', () => {
+  const done = plan(validate(result('Done')));
+  const pull = { state: 'open', head: { ref: 'issue-18', repo: { full_name: repository } },
+    base: { ref: 'main', repo: { full_name: repository } } };
+  const choose = (...pulls) => run('Plan Pull Request', pulls.map(value => response(value)),
+    { 'Plan Result Handling': done })[0];
+  assert.equal(choose([], [pull]).prAction, 'reuse');
+  const marked = { ...pull, state: 'closed', body: done.marker + '\n\nSummary' };
+  assert.equal(choose([marked]).prAction, 'reuse');
+  assert.equal(choose([{ ...pull, head: { ...pull.head, repo: { full_name: 'someone/fork' } } }]).prAction, 'compare');
+  assert.equal(choose([{ ...pull, base: { ...pull.base, ref: 'other' } }]).prAction, 'compare');
+  const context = { 'Plan Pull Request': choose([]) };
+  const compare = (body, status) => run('Plan Comparison', [response(body, status)], context)[0];
+  assert.equal(compare({ ahead_by: 1, files: [{}] }).comparison, 'create');
+  assert.equal(compare({ ahead_by: 0 }).comparison, 'empty');
+  assert.equal(compare({ ahead_by: 1, files: [] }).comparison, 'empty');
+  assert.equal(compare({}, 404).comparison, 'missing');
+  assert.equal(compare({}, 503).comparison, 'retry');
+  assert.equal(compare({ ahead_by: 1 }).comparison, 'retry');
+  const create = node('Create Pull Request').parameters;
+  assert.equal(evaluate(create.url, done), 'https://api.github.com/repos/' + repository + '/pulls');
+  assert.deepEqual(JSON.parse(evaluate(create.body, done)), {
+    title: 'Implement issue-18', head: 'issue-18', base: 'main', body: done.marker + '\n\n' + done.summary,
+  });
+  assert.throws(() => evaluate(create.url, done, {}, 32), /acquire the task lock/);
+});
+
+test('a Done result without branch changes stays Stuck across retries', () => {
+  const done = validate(result('Done'));
+  const initial = plan(done);
+  const [fallback] = run('Prepare No Changes Comment', [initial], { 'Plan Comparison': initial });
+  assert.equal(fallback.target, 'Stuck');
+  assert.equal(fallback.effectiveStatus, 'Stuck');
+  assert.match(fallback.commentBody, /issue-18 til main/);
+  const events = [building, comment(fallback.commentBody)];
+  assert.equal(plan(done, events).commentExists, true);
+  assert.deepEqual(refresh(fallback, events).labels, ['bug', 'Stuck']);
+  const after = plan(done, events, { ...issue, labels: labels('Stuck', 'bug') });
+  assert.equal(after.action, 'ack');
+  assert.equal(after.effectiveStatus, 'Stuck');
+});
+
+test('acknowledges only after GitHub work and persists completion only on verified ACK', () => {
+  const finished = plan(validate(result('Done')));
+  const ack = node('Acknowledge Runner Result').parameters;
+  assert.equal(ack.method, 'POST');
+  assert.equal(evaluate(ack.url, finished), 'http://host.docker.internal:8765/tasks/' + runId + '/ack');
+  const verify = (body, statusCode) => run('Validate Acknowledgement', [response(body, statusCode)],
+    { 'Prepare Acknowledgement': finished })[0];
+  assert.equal(verify(result('Done')).acknowledgement, 'retry');
+  assert.equal(verify(result('Done', { acknowledged: true }), 503).acknowledgement, 'retry');
+  assert.equal(verify(result('Done', { acknowledged: true, branch: 'other' })).acknowledgement, 'retry');
+  assert.equal(verify(result('Done', { acknowledged: true })).acknowledgement, 'confirmed');
+  assert.deepEqual(next('Update Issue Status'), ['Restore Acknowledgement']);
+  assert.deepEqual(next('Post Result Comment'), ['Restore Comment Transition']);
+  assert.deepEqual(next('Create Pull Request'), ['Prepare QA Transition']);
+  assert.deepEqual(next('Result Acknowledged'), ['Mark Result Processed']);
+  assert.deepEqual(next('Result Acknowledged', 1), [loop]);
+  assert.equal(node('Mark Result Processed').parameters.columns.value.result_processed, true);
+});
+
+test('uses portable setup, shared lock, and resumes after transport or API failures', () => {
+  assert.equal(workflow.settings.errorWorkflow, errorWorkflow.id);
   assert.equal(workflow.settings.executionOrder, 'v1');
-  assert.ok(nodes.get('Release Task Lock').position[1] > nodes.get('Read Runner Tasks').position[1]);
-  for (const name of ['Read Runner Result', 'Acknowledge Runner']) {
-    assert.equal(nodes.get(name).credentials.httpHeaderAuth.name, 'Software Factory - Runner');
+  assert.deepEqual(node('Schedule Trigger').parameters.rule.interval, [{ field: 'minutes', minutesInterval: 1 }]);
+  assert.deepEqual(next('Schedule Trigger'), ['Acquire Task Lock']);
+  assert.deepEqual(next('Acquire Task Lock'), ['Read Runner Dispatches', 'Release Task Lock']);
+  for (const name of ['Acquire Task Lock', 'Release Task Lock']) assert.equal(node(name).parameters.workflowId.value, lock.id);
+  assert.ok(node('Release Task Lock').position[1] > node('Read Runner Dispatches').position[1]);
+  assert.deepEqual(next(loop, 1), ['Get Runner Result']);
+  for (const name of ['Get Runner Result', 'Acknowledge Runner Result']) {
+    assert.deepEqual(node(name).credentials.httpHeaderAuth, { name: 'Software Factory - Runner' });
+    assert.equal(node(name).parameters.options.redirect.redirect.followRedirects, false);
   }
-  assert.ok([...nodes.values()].every(node => !JSON.stringify(node.parameters).includes('/merge')));
-  const state = fixture();
-  state.lockDenied = true;
-  run(state);
-  assert.deepEqual(state.calls, ['Acquire Task Lock']);
-});
-
-for (const status of ['Queued', 'Running']) {
-  test('records ' + status + ' without mutating GitHub or acknowledging', () => {
-    const state = fixture(status);
-    run(state);
-    assert.equal(state.task.status, status);
-    assert.deepEqual(labels(state), ['Building', 'bug']);
-    assert.equal(state.result.acknowledged, false);
-    assert.equal(state.calls.at(-1), 'Release Task Lock');
-  });
-}
-
-test('finds an existing PR after a lost response and retries acknowledgement from durable state', () => {
-  const state = fixture();
-  state.failures['Create Pull Request'] = 'after';
-  run(state);
-  assert.equal(state.pulls.length, 1);
-  assert.equal(state.result.acknowledged, false);
-  assert.deepEqual(labels(state), ['Building', 'bug']);
-
-  state.failures['Acknowledge Runner'] = 'after';
-  run(state);
-  assert.deepEqual(labels(state), ['bug', 'Your QA']);
-  assert.equal(state.task.result_state, 'applied');
-  state.calls.length = 0;
-  run(state);
-  assert.equal(state.task.result_state, 'acknowledged');
-  assert.deepEqual(state.calls, ['Acquire Task Lock', 'Read Issue', 'Acknowledge Runner', 'Release Task Lock']);
-  run(state);
-  assert.equal(state.pulls.length, 1);
-});
-
-test('ignores a fork PR when looking for duplicates', () => {
-  const state = fixture();
-  state.pulls.push({ head: { ref: 'issue-18', repo: { full_name: 'someone/AI-Software-Factory' } }, base: { ref: 'main' } });
-  run(state);
-  assert.equal(state.pulls.length, 2);
-  assert.deepEqual(labels(state), ['bug', 'Your QA']);
-});
-
-for (const [status, target, detail] of [
-  ['Question', 'Waiting for you', 'Hvilket format?'],
-  ['Stuck', 'Stuck', 'Kunne ikke bygge'],
-]) {
-  test('reuses the ' + status + ' comment after interruption and preserves other labels', () => {
-    const state = fixture(status);
-    state.failures['Create Result Comment'] = 'after';
-    run(state);
-    assert.equal(state.result.acknowledged, false);
-    assert.deepEqual(labels(state), ['Building', 'bug']);
-    run(state);
-    assert.equal(state.comments.length, 1);
-    assert.ok(state.comments[0].body.includes(detail));
-    assert.deepEqual(labels(state), ['bug', target]);
-    assert.equal(state.task.result_state, 'acknowledged');
-  });
-}
-
-for (const branchStatus of [200, 404]) {
-  test('records Stuck for Done without a usable branch (HTTP ' + branchStatus + ')', () => {
-    const state = fixture();
-    state.branchStatus = branchStatus;
-    state.ahead = 0;
-    state.files = [];
-    state.failures['Update Issue Labels'] = 'after';
-    run(state);
-    assert.equal(state.result.acknowledged, false);
-    run(state);
-    assert.equal(state.task.status, 'Stuck');
-    assert.equal(state.task.result_state, 'acknowledged');
-    assert.deepEqual(labels(state), ['bug', 'Stuck']);
-    assert.equal(state.pulls.length, 0);
-    assert.equal(state.comments.length, 1);
-    assert.match(state.comments[0].body, /ingen ændringer/);
-  });
-}
-
-test('honors newer manual status history even if the issue is back in Building', () => {
-  const state = fixture();
-  state.events.push(event('unlabeled', 'Building', '2026-12-01T10:01:00Z'),
-    event('labeled', 'Building', '2026-12-01T10:02:00Z'));
-  run(state);
-  assert.deepEqual(labels(state), ['Building', 'bug']);
-  assert.equal(state.pulls.length, 0);
-  assert.equal(state.task.result_state, 'acknowledged');
-});
-
-test('preserves a manual status change that happens during result processing', () => {
-  const state = fixture('Question');
-  state.manualStatus = 'Approved';
-  run(state);
-  assert.deepEqual(labels(state), ['bug', 'Approved']);
-  assert.equal(state.comments.length, 1);
-  assert.equal(state.task.result_state, 'acknowledged');
-  assert.ok(!state.calls.includes('Update Issue Labels'));
-});
-
-test('ignores a terminal result when a newer dispatch for the issue is pending', () => {
-  const state = fixture('Stuck');
-  state.rows.push({ ...state.task, id: 2, run_id: null, status: 'Pending' });
-  run(state);
-  assert.deepEqual(labels(state), ['Building', 'bug']);
-  assert.equal(state.comments.length, 0);
-  assert.equal(state.task.result_state, 'acknowledged');
-  assert.equal(state.rows[1].result_state, undefined);
-});
-
-test('does not process a foreign author or acknowledge a mismatched Runner response', () => {
-  const foreign = fixture();
-  foreign.issue.user.login = 'someone';
-  run(foreign);
-  assert.equal(foreign.task.result_state, 'ignored');
-  assert.ok(!foreign.calls.includes('Read Runner Result'));
-
-  for (const field of ['issue_id', 'branch', 'run_id']) {
-    const state = fixture();
-    state.result[field] = 'wrong';
-    run(state);
-    assert.equal(state.task.result_state, undefined);
-    assert.equal(state.result.acknowledged, false);
-    assert.ok(state.calls.includes('Retry Validate Result'));
+  const writes = [];
+  for (const step of workflow.nodes.filter(step => step.type === 'n8n-nodes-base.httpRequest')) {
+    assert.equal(step.onError, 'continueErrorOutput');
+    assert.deepEqual(next(step.name, 1), [loop]);
+    if (step.parameters.method) writes.push(step.name);
+  }
+  assert.deepEqual(writes, ['Create Pull Request', 'Post Result Comment', 'Update Issue Status', 'Acknowledge Runner Result']);
+  for (const step of workflow.nodes.filter(step => step.type === 'n8n-nodes-base.dataTable')) {
+    assert.equal(step.parameters.dataTableId.value, 'factory_runner_tasks');
   }
 });
 
-test('retries temporary API errors and leaves open work durable', () => {
-  const state = fixture();
-  state.failures['Read Status History'] = 'before';
-  state.branchStatus = 503;
-  run(state);
-  run(state);
-  assert.equal(state.result.acknowledged, false);
-  assert.equal(state.task.result_state, undefined);
-  state.branchStatus = 200;
-  run(state);
-  assert.equal(state.task.result_state, 'acknowledged');
+// Walk the exported single-task route with local API fixtures. n8n still owns
+// scheduling, item linking and HTTP transport in a live import.
+function fixtureRun(stored, readHttp) {
+  const [submitted] = run('Select Pending Results', [stored]);
+  if (!submitted) return [];
+  const upstream = { [loop]: submitted };
+  const visited = [];
+  let [current] = next(loop, 1);
+  let values = [submitted];
+  while (current && current !== loop) {
+    assert.ok(visited.length < workflow.nodes.length, 'unexpected route cycle');
+    visited.push(current);
+    const step = node(current);
+    const input = values[0];
+    let output = 0;
+    if (step.type === 'n8n-nodes-base.code') {
+      values = run(current, values, upstream);
+    } else if (step.type === 'n8n-nodes-base.if') {
+      const { leftValue, rightValue } = step.parameters.conditions.conditions[0];
+      output = evaluate(leftValue, input, upstream) === rightValue ? 0 : 1;
+    } else if (step.type === 'n8n-nodes-base.httpRequest') {
+      const { url, body } = step.parameters;
+      const reply = readHttp(current, evaluate(url, input, upstream),
+        body ? JSON.parse(evaluate(body, input, upstream)) : undefined);
+      if (reply === undefined) output = 1;
+      else values = Array.isArray(reply) ? reply : [reply];
+    } else {
+      assert.equal(step.type, 'n8n-nodes-base.dataTable');
+      for (const [field, value] of Object.entries(step.parameters.columns.value)) {
+        stored[field] = typeof value === 'string' ? evaluate(value, input, upstream) : value;
+      }
+      values = [{ ...stored }];
+    }
+    upstream[current] = values[0];
+    [current] = next(current, output);
+  }
+  return visited;
+}
+
+test('resumes after a lost comment response and interrupted acknowledgement', () => {
+  const stored = { ...dispatch };
+  const events = [building];
+  let issueData = issue;
+  let comments = 0;
+  let acknowledgements = 0;
+  const http = (name, _url, body) => {
+    switch (name) {
+      case 'Get Runner Result': return response(result('Question'));
+      case 'Get Linked Issue':
+      case 'Refresh Linked Issue': return response(issueData);
+      case 'Get Issue Timeline':
+      case 'Refresh Issue Timeline': return events.map(event => response([event]));
+      case 'Post Result Comment':
+        comments += 1;
+        events.push(comment(body.body));
+        return undefined; // GitHub applied the write, but n8n did not receive a response.
+      case 'Update Issue Status':
+        issueData = { ...issue, labels: labels(...body.labels) };
+        return response(issueData);
+      case 'Acknowledge Runner Result':
+        acknowledgements += 1;
+        return acknowledgements === 1 ? undefined : response(result('Question', { acknowledged: true }));
+      default: assert.fail('Unexpected step ' + name);
+    }
+  };
+  assert.equal(fixtureRun(stored, http).at(-1), 'Post Result Comment');
+  assert.equal(stored.result_processed, undefined);
+  assert.equal(fixtureRun(stored, http).at(-1), 'Acknowledge Runner Result');
+  assert.deepEqual(issueData.labels, labels('bug', 'Waiting for you'));
+  assert.equal(stored.result_processed, undefined);
+  assert.equal(fixtureRun(stored, http).at(-1), 'Mark Result Processed');
+  assert.equal(stored.result_processed, true);
+  assert.equal(stored.status, 'Question');
+  assert.equal(comments, 1);
+  assert.deepEqual(fixtureRun(stored, http), []);
+});
+
+test('resumes Done after a lost PR response without reopening or acknowledging early', () => {
+  const stored = { ...dispatch };
+  const pulls = [];
+  let issueData = issue;
+  const http = (name, _url, body) => {
+    switch (name) {
+      case 'Get Runner Result': return response(result('Done'));
+      case 'Get Linked Issue':
+      case 'Refresh Linked Issue': return response(issueData);
+      case 'Get Issue Timeline':
+      case 'Refresh Issue Timeline': return response([building]);
+      case 'Find Existing Pull Requests': return response(pulls);
+      case 'Compare Issue Branch': return response({ ahead_by: 1, files: [{}] });
+      case 'Create Pull Request':
+        pulls.push({ body: body.body, state: 'open', head: { ref: body.head, repo: { full_name: repository } },
+          base: { ref: body.base, repo: { full_name: repository } } });
+        return undefined;
+      case 'Update Issue Status':
+        issueData = { ...issue, labels: labels(...body.labels) };
+        return response(issueData);
+      case 'Acknowledge Runner Result': return response(result('Done', { acknowledged: true }));
+      default: assert.fail('Unexpected step ' + name);
+    }
+  };
+  assert.equal(fixtureRun(stored, http).at(-1), 'Create Pull Request');
+  assert.equal(stored.result_processed, undefined);
+  assert.equal(fixtureRun(stored, http).at(-1), 'Mark Result Processed');
+  assert.deepEqual(issueData.labels, labels('bug', 'Your QA'));
+  assert.equal(stored.result_processed, true);
+  assert.equal(pulls.length, 1);
 });

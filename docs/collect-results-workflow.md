@@ -1,36 +1,31 @@
 # Collect Results Workflow
 
-Workflowet kører hvert minut under den fælles [Task Lock](task-lock.md). Det læser gemte Runner-kørsler i `factory_runner_tasks` og kontrollerer, at issuet er oprettet af Isabellabmj. Hvert Runner-svar kontrolleres mod rækkens Run ID, issue-nummer og branch.
+Workflowet kører hvert minut under den fælles [Task Lock](task-lock.md). Det læser accepterede afsendelser fra `factory_runner_tasks` og kontrollerer Runnerens resultat. Runner-svarets Run ID, issue-nummer og branch skal stemme overens med den gemte afsendelse.
 
-## Import og konfiguration
+| Runner-status | Handling |
+| --- | --- |
+| `Queued` eller `Running` | Opdaterer tabellens `status`, når den har ændret sig. |
+| `Done` | Genbruger en relevant PR eller opretter en PR fra `issue-N` til `main` i samme repository. Flytter issuet til `Your QA`. Hvis branchen mangler eller GitHub bekræfter, at der ingen ændringer er, tilføjes en forklarende kommentar, og status bliver `Stuck`. |
+| `Question` | Kommenterer med Coding Agentens spørgsmål og flytter issuet til `Waiting for you`. |
+| `Stuck` | Kommenterer med fejlbeskrivelsen og flytter issuet til `Stuck`. |
 
-1. Brug samme n8n-projekt som Start Task Workflow. Konfigurer den eksisterende Task Lock og det tilhørende Error Workflow som beskrevet i [Task Lock](task-lock.md).
-2. Brug den eksisterende Data Table `factory_runner_tasks`. Behold alle [Start Task-kolonner](start-task-workflow.md#opsætning-i-n8n) og tilføj `result_state` som String. Eksisterende rækker kan have tom `result_state`. Workflowet bruger de automatisk oprettede felter `id` og `createdAt`.
-3. Importér [Collect Results Workflow](../workflows/collect-results-workflow.json). Vælg den eksisterende tabel i Data Table-noderne, hvis n8n beder om det. Kontrollér, at **Acquire Task Lock** og **Release Task Lock** peger på **Task Lock Workflow**, og at indstillingen **Error workflow** peger på **Task Lock Error Workflow**. Behold rækkefølgen `v1` og placér frigivelsesgrenen under arbejdsgrenen.
-4. Vælg **Software Factory - Runner** som Header Auth-credential i **Read Runner Result** og **Acknowledge Runner**. Credentialens header skal være `X-API-Key`. Standardadressen er `http://host.docker.internal:8765`. Hvis installationen bruger en anden adresse, ret begge URL'er.
-5. Vælg den eksisterende **GitHub account**-credential for Isabellabmj i GitHub HTTP-noderne. Den skal kunne læse repository, branches, issues, statushistorik, kommentarer og PR'er, samt skrive issues, kommentarer og PR'er i `Isabellabmj/AI-Software-Factory`. Workflowet genkender resultatkommentarer skrevet af Isabellabmj.
-6. Kontrollér et manuelt forsøg fra **Schedule Trigger**, og publicér workflowet for at aktivere minutplanen.
+Øvrige labels bevares. Kun issues oprettet af `Isabellabmj` behandles. Godkendelse og merge af pull requests foretages af brugeren.
 
-| Felt i Data Table | Type | Brug |
-| --- | --- | --- |
-| `id` | Automatisk | Identificerer rækken ved opdatering |
-| `createdAt` | Automatisk | Tidspunkt for den oprindelige afsendelse |
-| `issue_number` | Number | Issue-nummer til GitHub og kontrol af Runner-svar |
-| `branch` | String | Branch i formatet `issue-N` |
-| `run_id` | String | Runnerens Run ID |
-| `status` | String | Seneste status. Et Done-resultat uden PR-ændringer kan registreres som Stuck |
-| `result_state` | String | Tom under behandling, `applied` efter behandling og `acknowledged` efter bekræftet acknowledgement. `ignored` bruges for issues fra andre forfattere |
+## Opsætning i n8n 2.36.9
 
-## Behandling og genforsøg
+1. Brug Data Table `factory_runner_tasks` fra [Start Task Workflow](start-task-workflow.md). Behold eksisterende rækker og kolonner, og tilføj en Boolean-kolonne `result_processed`. En eksisterende tom værdi behandles som `false`. Workflowet bruger de eksisterende kolonner `issue_number` (Number), `branch`, `run_id` og `status` (String) samt n8n's systemkolonner `id` og `createdAt`. Det skriver kun `status` og `result_processed`.
+2. Importér [workflowet](../workflows/collect-results-workflow.json) i samme projekt som tabellen og Task Lock. Vælg den eksisterende **Task Lock Workflow** i **Acquire Task Lock** og **Release Task Lock**, og kontrollér, at **Error workflow** peger på **Task Lock Error Workflow**.
+3. Vælg Header Auth-credentialen **Software Factory - Runner** med headeren `X-API-Key` i **Get Runner Result** og **Acknowledge Runner Result**. Workflowet bruger `GET http://host.docker.internal:8765/tasks/<run_id>` og `POST http://host.docker.internal:8765/tasks/<run_id>/ack`.
+4. Vælg GitHub-credentialen for `Isabellabmj` i GitHub HTTP-noderne. Adgangen skal omfatte Issues (læs og skriv), Pull requests (læs og skriv) og Contents (læs) for `Isabellabmj/AI-Software-Factory`. Resultatkommentarer genkendes på både afsender og Run ID-markør.
+5. Kontrollér statuslabels `Building`, `Your QA`, `Waiting for you` og `Stuck`. Importen er inaktiv. Aktivér workflowet, når Human QA er klar til at behandle eksisterende resultater.
 
-- **Queued** og **Running** opdaterer tabellens status.
-- **Done** genbruger en eksisterende PR fra samme repository og branch til `main`, eller opretter en, hvis der er ændringer. Hvis branchen mangler eller sammenligningen viser, at der ingen PR-ændringer er, håndteres resultatet som **Stuck** med en forklarende kommentar.
-- **Question** kommenterer Coding Agentens spørgsmål og flytter issuet til **Waiting for you**. **Stuck** kommenterer fejl og flytter issuet til **Stuck**. En markør med Run ID gør resultatkommentaren genkendelig på tværs af forsøg.
-- Før workflowet ændrer status, skal issuet fortsat være åbent og have **Building** som eneste status. Workflowet kontrollerer statushistorikken og nyere afsendelser. Et forældet resultat afsluttes med acknowledgement, mens GitHub-issuet beholder sin status. De øvrige labels læses igen før opdateringen. GitHub tilbyder ingen atomisk kontrol af statushistorikken sammen med opdatering af labels. En manuel ændring mellem sidste kontrol og selve opdateringen kan derfor konkurrere med workflowet.
-- Først når de nødvendige handlinger er gennemført, gemmes `applied`, og Runneren modtager `POST /tasks/<run_id>/ack`. Ved et afbrudt acknowledgement genoptages kaldet fra det gemte trin. Runneren understøtter gentagne acknowledgements. HTTP-fejl og afviste Runner-svar kan ses på nodens fejludgang i n8n-eksekveringen. En række uden færdigmarkering forsøges igen ved næste kørsel.
+## Genoptagelse og historik
 
-## Test
+- Workflowet søger efter en åben PR for det præcise branchpar i repositoryet eller en PR markeret med samme Run ID. Det søger også gennem issuets tidslinje efter en resultatkommentar med samme Run ID. Dermed kan næste kørsel genbruge en allerede gennemført handling efter en afbrydelse.
+- Runneren kvitteres først efter GitHub-handlingerne. Efter en verificeret kvittering gemmes `result_processed = true` sammen med den endelige status. En mistet kvittering eller afbrudt tabelopdatering kan prøves igen, da Runnerens acknowledgement-endpoint er idempotent.
+- Et resultat fra en ældre afsendelse eller en afsluttet eller erstattet `Building`-periode kvitteres som forældet uden GitHub-ændringer. Workflowet bruger afsendelsens `createdAt`, issuehistorikken og en ny kontrol før labelændringen. En manglende eller uafklaret tidslinje for et aktuelt `Building` issue udsætter behandlingen. Uautoriserede issues, ugyldige svar og API- eller netværksfejl efterlader resultatet ubehandlet til næste kørsel.
+- Task Lock koordinerer factory-workflows. Direkte GitHub-ændringer kan stadig ske mellem den sidste læsning og en skrivning, da GitHub-opslag og labelændring er separate anmodninger. GitHub-markeret deduplikering afhænger af, at den tidligere skrivning er synlig, når næste kørsel læser historikken.
 
-Kør `node --test` og `python -m unittest discover -s runner/tests -v`. Node-testene simulerer workflowets noder, data og API-svar lokalt.
+## Human QA
 
-Til integrationstesten for issue #18 i n8n skal den eksisterende række have `issue_number` 18, `branch` `issue-18`, det rigtige Run ID og tom `result_state`. Brug rækken fra den oprindelige afsendelse, så dens `createdAt` svarer til afsendelsen. Kontrollér, at Runneren har et terminalt resultat, og følg næste planlagte kørsel. Kontrollér den forventede GitHub-handling, øvrige labels og `result_state = acknowledged`. Kør derefter workflowet igen og kontrollér, at det hverken opretter en ekstra PR eller gentager kommentaren. For at teste genoptagelse kan Runnerens acknowledgement midlertidigt gøres utilgængeligt i en testinstallation. Kontrollér `applied`, genstart n8n, genskab adgangen, og kontrollér `acknowledged`.
+Brug issue #18 med det eksisterende færdige Runner-resultat. Kontrollér, at der kun findes én relevant PR, at den bruger `issue-18` → `main`, at status og øvrige labels er korrekte, og at Runneren kvitteres før `result_processed` bliver sat. Kør igen og kontrollér, at der ikke oprettes flere PR'er. Afprøv spørgsmål, fejl, manglende ændringer, afbrudt behandling og nyere manuelle statusændringer med separate testopgaver. Kør de lokale tests med `node --test` og `python -m unittest discover -s runner/tests -v`.
