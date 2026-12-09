@@ -73,12 +73,14 @@ test('approval is guarded by the shared lock and requires the current processed 
     body: question.body.replace(runId, 'b'.repeat(32)) }]]), []);
   assert.deepEqual(next(refine, 'Acquire Task Lock').slice(-2), ['Read Question Dispatches', 'Release Task Lock']);
   assert.deepEqual(next(refine, 'Answer Already Recorded', 1), ['Record Answer']);
-  assert.deepEqual(next(refine, 'Record Answer'), ['Approve Answered Task']);
-  assert.deepEqual(next(refine, 'Answer Already Recorded'), ['Approve Answered Task']);
+  assert.deepEqual(next(refine, 'Record Answer'), ['Refresh Answered Issue']);
+  assert.deepEqual(next(refine, 'Answer Already Recorded'), ['Refresh Answered Issue']);
+  assert.deepEqual(next(refine, 'Refresh Answered Issue'), ['Can Approve Open Issue']);
+  assert.deepEqual(next(refine, 'Can Approve Open Issue'), ['Approve Answered Task']);
+  assert.deepEqual(next(refine, 'Can Approve Open Issue', 1), []);
   const approval = node(refine, 'Approve Answered Task');
-  const [answer] = plan(pages);
   const evaluate = expression => new Function('$json', '$', 'return ' + expression.slice(3, -2))(
-    { id: row.id }, () => ({ all: () => [item(answer)] }),
+    { body: { ...issue, labels: [{ name: 'feature' }, { name: 'Waiting for you' }] } },
   );
   assert.equal(evaluate(approval.parameters.issueNumber), issue.number);
   assert.deepEqual(evaluate(approval.parameters.editFields.labels), [{ label: 'feature' }, { label: 'Approved' }]);
@@ -104,4 +106,26 @@ test('a failed label write reuses the saved answer and Start Task submits it onc
   assert.deepEqual(select([...events, label(102, 'Approved', 'labeled', 'outsider')], [recorded]), []);
   const newest = { ...row, id: 9, status: 'Queued' };
   assert.deepEqual(select([...events, approved], [recorded, newest]), []);
+});
+
+test('all refinement status writes require a fresh open issue with the expected status', () => {
+  for (const [read, gate, write, status] of [
+    ['Refresh Issue Before Refining', 'Can Mark Issue Refining', 'Set Refining', 'Ideas'],
+    ['Refresh Refined Issue', 'Can Mark Open Issue Ready', 'Set Ready for approval', 'Refining'],
+    ['Refresh Failed Refinement Issue', 'Can Restore Open Issue', 'Restore Previous Status', 'Refining'],
+    ['Refresh Answered Issue', 'Can Approve Open Issue', 'Approve Answered Task', 'Waiting for you'],
+  ]) {
+    assert.deepEqual(next(refine, read), [gate]);
+    assert.deepEqual(next(refine, gate), [write]);
+    assert.deepEqual(next(refine, gate, 1), []);
+    const condition = node(refine, gate).parameters.conditions.conditions[0].leftValue;
+    const evaluate = body => new Function('$json', '$', 'return (' + condition.slice(3, -2) + ')')(
+      { body }, () => ({ item: item({ previousStatus: 'Ideas' }) }),
+    );
+    const open = { ...issue, labels: [{ name: status }] };
+    assert.equal(evaluate(open), true);
+    assert.equal(evaluate({ ...open, state: 'closed' }), false);
+    assert.equal(evaluate({ ...open, labels: [...open.labels, { name: 'Done' }] }), false);
+    assert.deepEqual(Object.keys(node(refine, write).parameters.editFields), ['labels']);
+  }
 });

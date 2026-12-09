@@ -248,7 +248,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const byIssue = new Map();\n\nfor (const [index, page] of $input.all().entries()) {\n  const activity = $('Select Pull Request Activity').itemMatching(index).json;\n  if (!byIssue.has(activity.issueNumber)) {\n    const issueResponse = $('Get Linked Issue').itemMatching(index).json;\n    byIssue.set(activity.issueNumber, { activity, issueResponse, index, pages: [] });\n  }\n  byIssue.get(activity.issueNumber).pages.push(page.json);\n}\n\nconst statusLabels = ['Ideas', 'Refining', 'Ready for approval', 'Approved', 'Building', 'Your QA', 'Waiting for you', 'Stuck', 'Done'];\n\nfunction planChange(activity, issueResponse, pages) {\n  const { statusCode, body: issue } = issueResponse;\n  const result = { ...activity, shouldUpdate: false };\n\n  if (statusCode === 404 || (statusCode === 200 && issue.pull_request)) {\n    return { json: { ...result, decision: 'linked_issue_not_found' } };\n  }\n  if (statusCode !== 200) {\n    throw new Error('Could not read issue #' + activity.issueNumber + ' (HTTP ' + statusCode + ')');\n  }\n  if (issue.user?.login !== 'Isabellabmj') {\n    return { json: { ...result, decision: 'issue_author_not_allowed' } };\n  }\n\n  const labels = issue.labels.map(label => label.name);\n  const currentStatuses = labels.filter(label => statusLabels.includes(label));\n  const targetStatus = { opened: 'Your QA', merged: 'Done', closed_without_merge: 'Stuck' }[activity.activity];\n  const audit = { ...result, currentStatuses, targetStatus };\n\n  if (currentStatuses.length === 1 && currentStatuses[0] === targetStatus) {\n    return { json: { ...audit, decision: 'status_already_set' } };\n  }\n  if (activity.activity !== 'merged' && currentStatuses.includes('Done')) {\n    return { json: { ...audit, decision: 'issue_already_done' } };\n  }\n  let latestStatusAt = Date.parse(issue.created_at);\n  for (const page of pages) {\n    if (page.statusCode !== 200) {\n      throw new Error('Could not read status history for issue #' + activity.issueNumber + ' (HTTP ' + page.statusCode + ')');\n    }\n    for (const event of page.body) {\n      if ((event.event === 'labeled' || event.event === 'unlabeled') && statusLabels.includes(event.label?.name)) {\n        const eventTime = Date.parse(event.created_at);\n        if (Number.isFinite(eventTime) && (!Number.isFinite(latestStatusAt) || eventTime > latestStatusAt)) {\n          latestStatusAt = eventTime;\n        }\n      }\n    }\n  }\n\n  if (Date.parse(activity.activityAt) <= latestStatusAt) {\n    return { json: { ...audit, latestStatusAt: new Date(latestStatusAt).toISOString(), decision: 'historical_pr_activity' } };\n  }\n\n  if (activity.activity === 'opened' && !currentStatuses.includes('Building')) {\n    return { json: { ...audit, decision: 'issue_not_building' } };\n  }\n\n  return {\n    json: {\n      ...audit,\n      shouldUpdate: true,\n      decision: 'update_status',\n      labels: [...labels.filter(label => !statusLabels.includes(label)), targetStatus],\n    },\n  };\n}\n\nreturn [...byIssue.values()].map(({ activity, issueResponse, index, pages }) => ({\n  ...planChange(activity, issueResponse, pages),\n  pairedItem: { item: index },\n}));"
+        "jsCode": "const byIssue = new Map();\n\nfor (const [index, page] of $input.all().entries()) {\n  const activity = $('Select Pull Request Activity').itemMatching(index).json;\n  if (!byIssue.has(activity.issueNumber)) {\n    const issueResponse = $('Get Linked Issue').itemMatching(index).json;\n    byIssue.set(activity.issueNumber, { activity, issueResponse, index, pages: [] });\n  }\n  byIssue.get(activity.issueNumber).pages.push(page.json);\n}\n\nconst statusLabels = ['Ideas', 'Refining', 'Ready for approval', 'Approved', 'Building', 'Your QA', 'Waiting for you', 'Stuck', 'Done'];\n\nfunction planChange(activity, issueResponse, pages) {\n  const { statusCode, body: issue } = issueResponse;\n  const result = { ...activity, shouldUpdate: false };\n\n  if (statusCode === 404 || (statusCode === 200 && issue.pull_request)) {\n    return { json: { ...result, decision: 'linked_issue_not_found' } };\n  }\n  if (statusCode !== 200) {\n    throw new Error('Could not read issue #' + activity.issueNumber + ' (HTTP ' + statusCode + ')');\n  }\n  if (issue.user?.login?.toLowerCase() !== 'isabellabmj') {\n    return { json: { ...result, decision: 'issue_author_not_allowed' } };\n  }\n\n  const labels = issue.labels.map(label => label.name);\n  const currentStatuses = labels.filter(label => statusLabels.includes(label));\n  const targetStatus = issue.state === 'closed' ? 'Done' : { opened: 'Your QA', merged: 'Done', closed_without_merge: 'Stuck' }[activity.activity];\n  const audit = { ...result, currentStatuses, targetStatus };\n\n  if (currentStatuses.length === 1 && currentStatuses[0] === targetStatus) {\n    return { json: { ...audit, decision: 'status_already_set' } };\n  }\n  if (issue.state === 'closed') {\n    return { json: { ...audit, shouldUpdate: true, decision: 'update_status',\n      labels: [...labels.filter(label => !statusLabels.includes(label)), targetStatus] } };\n  }\n  if (activity.activity !== 'merged' && currentStatuses.includes('Done')) {\n    return { json: { ...audit, decision: 'issue_already_done' } };\n  }\n  let latestStatusAt = Date.parse(issue.created_at);\n  for (const page of pages) {\n    if (page.statusCode !== 200) {\n      throw new Error('Could not read status history for issue #' + activity.issueNumber + ' (HTTP ' + page.statusCode + ')');\n    }\n    for (const event of page.body) {\n      if ((event.event === 'labeled' || event.event === 'unlabeled') && statusLabels.includes(event.label?.name)) {\n        const eventTime = Date.parse(event.created_at);\n        if (Number.isFinite(eventTime) && (!Number.isFinite(latestStatusAt) || eventTime > latestStatusAt)) {\n          latestStatusAt = eventTime;\n        }\n      }\n    }\n  }\n\n  if (Date.parse(activity.activityAt) <= latestStatusAt) {\n    return { json: { ...audit, latestStatusAt: new Date(latestStatusAt).toISOString(), decision: 'historical_pr_activity' } };\n  }\n\n  if (activity.activity === 'opened' && !currentStatuses.includes('Building')) {\n    return { json: { ...audit, decision: 'issue_not_building' } };\n  }\n\n  return {\n    json: {\n      ...audit,\n      shouldUpdate: true,\n      decision: 'update_status',\n      labels: [...labels.filter(label => !statusLabels.includes(label)), targetStatus],\n    },\n  };\n}\n\nreturn [...byIssue.values()].map(({ activity, issueResponse, index, pages }) => ({\n  ...planChange(activity, issueResponse, pages),\n  pairedItem: { item: index },\n}));"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -329,6 +329,56 @@
           "name": "GitHub account"
         }
       }
+    },
+    {
+      "parameters": {
+        "url": "={{ $(\"Acquire Task Lock\").first().json.owner === String($execution.id) ? (\"https://api.github.com/repos/Isabellabmj/AI-Software-Factory/issues?state=closed&creator=Isabellabmj&per_page=100\") : (() => { throw new Error(\"Run the workflow from its trigger to acquire the task lock\"); })() }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          },
+          "pagination": {
+            "pagination": {
+              "paginationMode": "responseContainsNextURL",
+              "nextURL": "={{ ($response.headers.link ?? \"\").match(/<([^>]+)>; rel=\"next\"/)?.[1] }}",
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !($response.headers.link ?? \"\").includes('rel=\"next\"') }}"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        -224
+      ],
+      "id": "8dcf821e-b77e-47ba-8857-eb0ca7f8f43b",
+      "name": "Get Closed Issues",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const statusLabels = ['Ideas', 'Refining', 'Ready for approval', 'Approved', 'Building', 'Your QA', 'Waiting for you', 'Stuck', 'Done'];\n\nconst seen = new Set();\nconst updates = [];\nfor (const [index, page] of $input.all().entries()) {\n  for (const issue of page.json.body) {\n    if (issue.pull_request || issue.state !== 'closed' ||\n        issue.user?.login?.toLowerCase() !== 'isabellabmj' || seen.has(issue.number)) continue;\n    seen.add(issue.number);\n    const labels = issue.labels.map(label => label.name);\n    const currentStatuses = labels.filter(label => statusLabels.includes(label));\n    if (currentStatuses.length === 1 && currentStatuses[0] === 'Done') continue;\n    updates.push({\n      json: { issueNumber: issue.number, labels: [...labels.filter(label => !statusLabels.includes(label)), 'Done'] },\n      pairedItem: { item: index },\n    });\n  }\n}\nreturn updates;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        -224
+      ],
+      "id": "0eed445c-dd67-45a4-b9ce-42814d8d5c7b",
+      "name": "Plan Closed Issue Status"
     }
   ],
   "pinData": {},
@@ -414,12 +464,39 @@
       "main": [
         [
           {
+            "node": "Get Closed Issues",
+            "type": "main",
+            "index": 0
+          },
+          {
             "node": "Get Pull Requests",
             "type": "main",
             "index": 0
           },
           {
             "node": "Release Task Lock",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Closed Issues": {
+      "main": [
+        [
+          {
+            "node": "Plan Closed Issue Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan Closed Issue Status": {
+      "main": [
+        [
+          {
+            "node": "Update Issue Status",
             "type": "main",
             "index": 0
           }

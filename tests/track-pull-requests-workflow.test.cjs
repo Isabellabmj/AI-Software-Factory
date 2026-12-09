@@ -112,11 +112,11 @@ test('ignores historical closures after a retry is approved or started', () => {
   }
 });
 
-test('ignores an old merge after a new status change, including on closed issues', () => {
+test('keeps the historical PR check for open issues and gives closure priority', () => {
   const [{ json: activity }] = select([pull(1, 'issue-42', 'closed', closedAt)]);
-  const result = plan(activity, ['Waiting for you'], { state: 'closed' }, 200, [[statusEvent('Waiting for you')]]);
-  assert.equal(result.shouldUpdate, false);
-  assert.equal(result.decision, 'historical_pr_activity');
+  const history = [[statusEvent('Waiting for you')]];
+  assert.equal(plan(activity, ['Waiting for you'], {}, 200, history).decision, 'historical_pr_activity');
+  assert.deepEqual(plan(activity, ['Waiting for you'], { state: 'closed' }, 200, history).labels, ['Done']);
 });
 
 test('updates Waiting for you on newer activity and ignores unrelated label events', () => {
@@ -157,4 +157,39 @@ test('schedules read-only PR requests and writes only issue labels on the update
   assert.deepEqual(Object.keys(githubNodes[0].parameters.editFields), ['labels']);
   const httpNodes = workflow.nodes.filter(item => item.type === 'n8n-nodes-base.httpRequest');
   assert.ok(httpNodes.every(item => (item.parameters.method ?? 'GET') === 'GET'));
+});
+
+test('reconciles all pages of closed issues, including issues without a PR, once per issue', () => {
+  const planClosed = new Function('$input', node('Plan Closed Issue Status').parameters.jsCode);
+  const closed = (number, names, overrides = {}) => ({
+    number, state: 'closed', user: { login: 'Isabellabmj' },
+    closed_by: { login: 'someone-else' }, labels: names.map(name => ({ name })), ...overrides,
+  });
+  const scan = (...pages) => planClosed({ all: () => pages.map(body => ({ json: { body } })) });
+  const first = closed(1, ['bug', 'Building', 'Waiting for you', 'priority']);
+  const second = closed(2, ['Done', 'Stuck'], { user: { login: 'isabellabmj' } });
+  assert.deepEqual(scan([
+    first, closed(3, ['Building'], { user: { login: 'someone-else' } }),
+    closed(4, ['Building'], { pull_request: {} }), closed(5, ['Approved'], { state: 'open' }),
+  ], [first, second, closed(6, ['Done', 'bug']), closed(7, [])]), [
+    { json: { issueNumber: 1, labels: ['bug', 'priority', 'Done'] }, pairedItem: { item: 0 } },
+    { json: { issueNumber: 2, labels: ['Done'] }, pairedItem: { item: 1 } },
+    { json: { issueNumber: 7, labels: ['Done'] }, pairedItem: { item: 1 } },
+  ]);
+  assert.deepEqual(scan([closed(1, ['bug', 'priority', 'Done']), closed(2, ['Done']), closed(7, ['Done'])]), []);
+  assert.deepEqual(scan([]), []);
+  assert.match(node('Get Closed Issues').parameters.url, /\/issues\?state=closed&creator=Isabellabmj/);
+  assert.ok(node('Get Closed Issues').parameters.options.pagination);
+  const next = name => workflow.connections[name].main[0].map(edge => edge.node);
+  assert.deepEqual(next('Acquire Task Lock'), ['Get Closed Issues', 'Get Pull Requests', 'Release Task Lock']);
+  assert.deepEqual(next('Get Closed Issues'), ['Plan Closed Issue Status']);
+  assert.deepEqual(next('Plan Closed Issue Status'), ['Update Issue Status']);
+});
+
+test('open and unmerged pull requests cannot assign their status to a closed issue', () => {
+  for (const pr of [pull(1), pull(2, 'issue-42', 'closed')]) {
+    const [{ json: activity }] = select([pr]);
+    assert.deepEqual(plan(activity, ['Building', 'bug'], { state: 'closed' }).labels, ['bug', 'Done']);
+    assert.equal(plan(activity, ['Done', 'bug'], { state: 'closed' }).shouldUpdate, false);
+  }
 });

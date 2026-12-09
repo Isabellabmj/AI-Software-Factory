@@ -294,8 +294,10 @@ test('all task routes run after acquisition and release last, including handled 
   }
   for (const name of ['Refine Task', 'Create Comment']) {
     assert.equal(node(refine, name).onError, 'continueErrorOutput');
-    assert.deepEqual(successors(refine, name, 1), ['Restore Previous Status']);
+    assert.deepEqual(successors(refine, name, 1), ['Refresh Failed Refinement Issue']);
   }
+  assert.deepEqual(successors(refine, 'Refresh Failed Refinement Issue'), ['Can Restore Open Issue']);
+  assert.deepEqual(successors(refine, 'Can Restore Open Issue'), ['Restore Previous Status']);
   assert.equal(successors(refine, 'Restore Previous Status').length, 0);
 });
 

@@ -309,3 +309,20 @@ test('resumes Done after a lost PR response without reopening or acknowledging e
   assert.equal(stored.result_processed, true);
   assert.equal(pulls.length, 1);
 });
+
+test('late terminal results only acknowledge closed issues, including closure during result handling', () => {
+  for (const status of ['Done', 'Question', 'Stuck']) {
+    const terminal = validate(result(status));
+    const closedBeforeTracking = { ...issue, state: 'closed' };
+    const tracked = { ...closedBeforeTracking, labels: labels('Done', 'bug') };
+    for (const closed of [closedBeforeTracking, tracked]) {
+      const initial = plan(terminal, [building], closed);
+      assert.equal(initial.action, 'ack');
+      const final = refresh(plan(terminal), [building], closed);
+      assert.equal(final.action, 'ack');
+      assert.equal(final.labels, undefined);
+    }
+  }
+  assert.deepEqual(next('Is Superseded Result'), ['Prepare Acknowledgement']);
+  assert.deepEqual(next('Can Finalize Status'), ['Prepare Acknowledgement']);
+});
