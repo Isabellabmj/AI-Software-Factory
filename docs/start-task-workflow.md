@@ -41,6 +41,8 @@ Tilføj de to genstartskolonner til den eksisterende tabel, og opdatér Runneren
 
 Isabellabmj kan manuelt fjerne labelen `Stuck` eller `Your QA` og tilføje `Approved` uden at ændre den godkendte specifikation. Ved genapproval fra `Your QA` afventer Start Task, at begge labelændringer er registreret, og at Collect Results har kvitteret for den seneste `Done`-kørsel.
 
+Den nye `Approved`-hændelse skal ligge efter den seneste tilføjelse af `Your QA` i GitHub-tidslinjen. Hvis `Approved` allerede sidder på opgaven, skal labelen fjernes og tilføjes igen.
+
 Start Task genbruger genstartsmekanismen fra `Stuck`. Under Task Lock opretter workflowet en ny række i `factory_runner_tasks` med GitHub-hændelsens ID i `restart_approval_id` og den forrige kørsels Run ID i `restart_from`. En godkendelse, der allerede er registreret i tabellen, opretter ingen ny række. Runneren tildeler et nyt Run ID og bruger `restart_from` til at returnere samme nye Run ID ved gentagne HTTP-anmodninger. Tidligere tabelrækker samt Runnerens Run IDs, status og resultater kan stadig læses. En ny udviklingskørsel bruger den eksisterende issue-branch.
 
 ## Genforsøg og afvisninger

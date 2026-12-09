@@ -139,6 +139,21 @@ test('QA reapproval waits for label removal and the previous Done result to be p
   assert.equal(select([afterRemoval], [issue], [prior])[0].json.restart_from, runId);
 });
 
+test('only an approval after the latest entry into QA can restart the task', () => {
+  const prior = { ...pending, status: 'Done', run_id: runId, result_processed: true };
+  const qa = { ...approval(), label: { name: 'Your QA' } };
+  const removeQA = { ...qa, event: 'unlabeled' };
+  const staleApproval = { ...approval(), id: 300 };
+  const newApproval = { ...approval(), id: 301 };
+  for (const events of [
+    [comment(latest), staleApproval, qa, removeQA],
+    [comment(latest), qa, removeQA, staleApproval, qa, removeQA],
+  ]) {
+    assert.deepEqual(select([events], [issue], [prior]), []);
+    assert.equal(select([events, [newApproval]], [issue, issue], [prior])[0].json.restart_approval_id, '301');
+  }
+});
+
 test('persisted dispatch is replayed byte for byte, including when its issue is already Building', () => {
   assert.deepEqual(next('Select Task'), ['Persist Dispatch']);
   assert.deepEqual(next('Persist Dispatch'), ['Prepare Dispatch']);
