@@ -29,14 +29,15 @@ Use a dedicated Windows account with no unrelated repository or personal credent
 
 ## HTTP contract
 
-Send `X-API-Key` on all requests. The body of `POST /tasks` must be JSON with exactly these fields.
+Send `X-API-Key` on all requests. The body of `POST /tasks` must be JSON with these required fields.
 
 ```json
 {"issue_id": 11, "specification": "The approved specification in Markdown"}
 ```
 
 - `POST /tasks` returns `202` for newly accepted work and a `Location` header for the task result. Exact repeats return `200` with the original run ID and current result. The issue ID must be a positive JSON integer within the safe integer range, and the specification is limited to 64 KiB of UTF-8.
-- If another task is queued or running, new work returns `409`. Repeat the same request later. The same issue can be submitted with a different specification after `Question` or `Stuck`. Once it has a `Done` result, new specifications for that issue return `409`.
+- If another task is queued or running, new work returns `409`. Repeat the same request later. The same issue can be submitted with a different specification after `Question` or `Stuck`. When the latest run is `Done`, an ordinary submission with a new specification returns `409`.
+- After a manual `Stuck` to `Approved` transition, Start Task may include `restart_from`, the latest run ID for the issue. The Runner accepts a `Stuck` run or an acknowledged `Done` or `Question` run that the workflow has verified was followed by a GitHub `Stuck` label. The first request creates a fresh run even with the same specification. Repeating the same request returns that run. Reusing the predecessor with different input returns `409`.
 - `GET /tasks/<run_id>` returns `run_id`, `issue_id`, `branch`, `status`, `summary`, `questions`, `errors`, and `acknowledged`. Pending statuses are `Queued` and `Running`. Final statuses are `Done`, `Question`, and `Stuck`.
 - After consuming a final result, the client can send `POST /tasks/<run_id>/ack`. Acknowledgement is idempotent. The Runner retains results and deduplication records even after acknowledgement.
 

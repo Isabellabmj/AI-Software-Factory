@@ -32,9 +32,15 @@ def create_app(store, api_key, wake_worker):
         if not request.is_json:
             return {"error": "Expected application/json"}, 415
         payload = request.get_json(silent=True)
-        if not isinstance(payload, dict) or set(payload) != {"issue_id", "specification"}:
+        required = {"issue_id", "specification"}
+        if not isinstance(payload, dict) or set(payload) - {"restart_from"} != required:
             return {"error": "Expected issue_id and specification"}, 400
         issue_id, specification = payload["issue_id"], payload["specification"]
+        restart_from = payload.get("restart_from")
+        if "restart_from" in payload and (
+            not isinstance(restart_from, str) or not re.fullmatch(r"[a-f0-9]{32}", restart_from)
+        ):
+            return {"error": "restart_from must be a run ID"}, 400
         if type(issue_id) is not int or not 1 <= issue_id <= 2**53 - 1:
             return {"error": "issue_id must be a positive safe integer"}, 400
         if not isinstance(specification, str) or not specification.strip() or "\0" in specification:
@@ -45,7 +51,7 @@ def create_app(store, api_key, wake_worker):
         except UnicodeError:
             return {"error": "specification must be valid UTF-8"}, 400
         try:
-            result, created = store.submit(issue_id, specification)
+            result, created = store.submit(issue_id, specification, restart_from)
         except Busy as error:
             return {"error": str(error)}, 409
         if created:
