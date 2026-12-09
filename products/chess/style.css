@@ -38,6 +38,10 @@ p {
   font-weight: 650;
 }
 
+#move-count {
+  margin: 0;
+}
+
 #board {
   display: grid;
   grid-template-columns: repeat(8, minmax(0, 1fr));
