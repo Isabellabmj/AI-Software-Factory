@@ -52,14 +52,14 @@ p {
   padding: 0;
   border: 0;
   border-radius: 0;
-  background: #e9d8b8;
+  background: #F0D9B5;
   color: #151a16;
   font: clamp(1rem, 7vw, 3rem) / 1 "Segoe UI Symbol", "DejaVu Sans", sans-serif;
   cursor: pointer;
 }
 
 .square.dark {
-  background: #658274;
+  background: #769656;
 }
 
 .square[data-color="white"] {
