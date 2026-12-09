@@ -33,9 +33,12 @@ def create_app(store, api_key, wake_worker):
             return {"error": "Expected application/json"}, 415
         payload = request.get_json(silent=True)
         required = {"issue_id", "specification"}
-        if not isinstance(payload, dict) or set(payload) - {"restart_from"} != required:
+        if not isinstance(payload, dict) or set(payload) - {"restart_from", "recover_only"} != required:
             return {"error": "Expected issue_id and specification"}, 400
         issue_id, specification = payload["issue_id"], payload["specification"]
+        recover_only = payload.get("recover_only", False)
+        if type(recover_only) is not bool:
+            return {"error": "recover_only must be a boolean"}, 400
         restart_from = payload.get("restart_from")
         if "restart_from" in payload and (
             not isinstance(restart_from, str) or not re.fullmatch(r"[a-f0-9]{32}", restart_from)
@@ -44,16 +47,25 @@ def create_app(store, api_key, wake_worker):
         if type(issue_id) is not int or not 1 <= issue_id <= 2**53 - 1:
             return {"error": "issue_id must be a positive safe integer"}, 400
         if not isinstance(specification, str) or not specification.strip() or "\0" in specification:
+            if recover_only:
+                return {"error": "No matching submission"}, 404
             return {"error": "specification must be nonempty text"}, 400
         try:
-            if len(specification.encode("utf-8")) > 64 * 1024:
-                return {"error": "specification exceeds 64 KiB"}, 400
+            specification_size = len(specification.encode("utf-8"))
         except UnicodeError:
+            if recover_only:
+                return {"error": "No matching submission"}, 404
             return {"error": "specification must be valid UTF-8"}, 400
+        if specification_size > 64 * 1024:
+            if recover_only:
+                return {"error": "No matching submission"}, 404
+            return {"error": "specification exceeds 64 KiB"}, 400
         try:
-            result, created = store.submit(issue_id, specification, restart_from)
+            result, created = store.submit(issue_id, specification, restart_from, recover_only=recover_only)
         except Busy as error:
             return {"error": str(error)}, 409
+        if result is None:
+            return {"error": "No matching submission"}, 404
         if created:
             wake_worker()
         return result, 202 if created else 200, {"Location": url_for("result", run_id=result["run_id"])}

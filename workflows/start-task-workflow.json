@@ -721,7 +721,7 @@
         "sendBody": true,
         "contentType": "raw",
         "rawContentType": "application/json",
-        "body": "={{ JSON.stringify({ issue_id: $(\"Prepare Dispatch\").first().json.issue_number, specification: $(\"Prepare Dispatch\").first().json.specification, restart_from: $(\"Prepare Dispatch\").first().json.restart_from ?? undefined }) }}",
+        "body": "={{ JSON.stringify({ issue_id: $(\"Prepare Dispatch\").first().json.issue_number, specification: $(\"Prepare Dispatch\").first().json.specification, restart_from: $(\"Prepare Dispatch\").first().json.restart_from ?? undefined, recover_only: $json.body?.state === \"closed\" ? true : undefined }) }}",
         "options": {
           "redirect": {
             "redirect": {
@@ -754,7 +754,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const { statusCode, body } = $input.first().json;\nconst task = $('Prepare Dispatch').first().json;\nif ((statusCode === 200 || statusCode === 202) &&\n    /^[a-f0-9]{32}$/.test(body?.run_id ?? '') &&\n    body.issue_id === task.issue_number && body.branch === task.branch &&\n    ['Queued', 'Running', 'Done', 'Question', 'Stuck'].includes(body.status)) {\n  return [{ json: { id: task.id, accepted: true, run_id: body.run_id, status: body.status } }];\n}\n\nconst alreadyDone = statusCode === 409 && body?.error === 'This issue already has a Done result';\nconst invalidRestart = statusCode === 409 && ['Restart must reference the latest eligible run',\n  'Restart does not match the recorded submission'].includes(body?.error);\nif (!alreadyDone && !invalidRestart && !(statusCode >= 400 && statusCode < 500 &&\n    ![408, 409, 425, 429].includes(statusCode))) return [];\n\nlet reason = 'Runneren afviste forespørgslen permanent (HTTP ' + statusCode + ').';\nif ([400, 413, 415, 422].includes(statusCode)) {\n  reason = 'Runneren afviste specifikationen eller forespørgslens format (HTTP ' + statusCode + ').';\n}\nif ([401, 403].includes(statusCode)) {\n  reason = 'Runneren afviste godkendelsen (HTTP ' + statusCode + '). Kontrollér n8n-credentialen Software Factory - Runner.';\n}\nif (alreadyDone) reason = 'Runneren har allerede et Done-resultat for dette issue.';\nif (invalidRestart) reason = 'Runneren afviste genstarten for den angivne tidligere k?rsel.';\nreturn [{ json: { id: task.id, accepted: false, rejection_reason: reason } }];"
+        "jsCode": "const { statusCode, body } = $input.first().json;\nconst task = $('Prepare Dispatch').first().json;\nconst recoverOnly = $('Refresh Issue Before Runner').first().json.body?.state === 'closed';\nif ((statusCode === 200 || (!recoverOnly && statusCode === 202)) &&\n    /^[a-f0-9]{32}$/.test(body?.run_id ?? '') &&\n    body.issue_id === task.issue_number && body.branch === task.branch &&\n    ['Queued', 'Running', 'Done', 'Question', 'Stuck'].includes(body.status)) {\n  return [{ json: { id: task.id, accepted: true, run_id: body.run_id, status: body.status } }];\n}\n\nif (recoverOnly) {\n  // Only an explicit lookup miss can discard a pending dispatch.\n  return statusCode === 404 && body?.error === 'No matching submission'\n    ? [{ json: { id: task.id, recoveryMiss: true } }]\n    : [];\n}\n\nconst alreadyDone = statusCode === 409 && body?.error === 'This issue already has a Done result';\nconst invalidRestart = statusCode === 409 && ['Restart must reference the latest eligible run',\n  'Restart does not match the recorded submission'].includes(body?.error);\nif (!alreadyDone && !invalidRestart && !(statusCode >= 400 && statusCode < 500 &&\n    ![408, 409, 425, 429].includes(statusCode))) return [];\n\nlet reason = 'Runneren afviste forespørgslen permanent (HTTP ' + statusCode + ').';\nif ([400, 413, 415, 422].includes(statusCode)) {\n  reason = 'Runneren afviste specifikationen eller forespørgslens format (HTTP ' + statusCode + ').';\n}\nif ([401, 403].includes(statusCode)) {\n  reason = 'Runneren afviste godkendelsen (HTTP ' + statusCode + '). Kontrollér n8n-credentialen Software Factory - Runner.';\n}\nif (alreadyDone) reason = 'Runneren har allerede et Done-resultat for dette issue.';\nif (invalidRestart) reason = 'Runneren afviste genstarten for den angivne tidligere k?rsel.';\nreturn [{ json: { id: task.id, accepted: false, rejection_reason: reason } }];"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -793,7 +793,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.3,
       "position": [
-        3072,
+        3184,
         -48
       ],
       "id": "db93052c-b83d-47a6-aa89-1b140ba30207",
@@ -1505,7 +1505,7 @@
           "conditions": [
             {
               "id": "987d6157-0935-4d42-8a48-b95fea526394",
-              "leftValue": "={{ $json.body.state === \"open\" && !$json.body.pull_request && $json.body.user?.login === \"Isabellabmj\" && $json.body.labels.some(label => label.name === \"Building\") && !$json.body.labels.some(label => label.name === \"Done\") }}",
+              "leftValue": "={{ !$json.body.pull_request && $json.body.user?.login === \"Isabellabmj\" && ($json.body.state === \"closed\" || ($json.body.state === \"open\" && $json.body.labels.some(label => label.name === \"Building\") && !$json.body.labels.some(label => label.name === \"Done\"))) }}",
               "rightValue": true,
               "operator": {
                 "type": "boolean",
@@ -1525,7 +1525,7 @@
         -48
       ],
       "id": "0581b7bc-e31b-4748-85ca-e5f6854239d4",
-      "name": "Can Submit Open Issue"
+      "name": "Can Submit or Recover Dispatch"
     },
     {
       "parameters": {
@@ -1727,6 +1727,40 @@
       ],
       "id": "3f14561e-d7a1-462a-8d20-8a965dcfb74b",
       "name": "Can Mark Open Issue Stuck"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "0ada89f1-0b67-48f0-a555-3799ecaa67db",
+              "leftValue": "={{ $json.recoveryMiss === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        3072,
+        -48
+      ],
+      "id": "e045f580-cfba-4644-9149-30ca2df0109f",
+      "name": "Is Recovery Miss"
     }
   ],
   "pinData": {},
@@ -1970,7 +2004,7 @@
       "main": [
         [
           {
-            "node": "Runner Accepted",
+            "node": "Is Recovery Miss",
             "type": "main",
             "index": 0
           }
@@ -2123,7 +2157,7 @@
         ],
         [
           {
-            "node": "Finish Skipped Dispatch",
+            "node": "Refresh Issue Before Runner",
             "type": "main",
             "index": 0
           }
@@ -2134,25 +2168,7 @@
       "main": [
         [
           {
-            "node": "Can Submit Open Issue",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Can Submit Open Issue": {
-      "main": [
-        [
-          {
-            "node": "Submit to Runner",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Finish Skipped Dispatch",
+            "node": "Can Submit or Recover Dispatch",
             "type": "main",
             "index": 0
           }
@@ -2182,6 +2198,42 @@
         [
           {
             "node": "Finish Rejection",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Can Submit or Recover Dispatch": {
+      "main": [
+        [
+          {
+            "node": "Submit to Runner",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Finish Skipped Dispatch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Recovery Miss": {
+      "main": [
+        [
+          {
+            "node": "Finish Skipped Dispatch",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Runner Accepted",
             "type": "main",
             "index": 0
           }

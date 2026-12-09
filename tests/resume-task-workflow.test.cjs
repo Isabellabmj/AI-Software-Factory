@@ -99,8 +99,8 @@ test('a failed label write reuses the saved answer and Start Task submits it onc
     assert.deepEqual(dispatch, { issue_number: 12, branch: 'issue-12',
       specification: JSON.parse(answer.resume_answer).specification });
     const request = node(start, 'Submit to Runner').parameters.body;
-    const submit = new Function('$', 'return ' + request.slice(3, -2));
-    assert.deepEqual(JSON.parse(submit(() => ({ first: () => item(dispatch) }))),
+    const submit = new Function('$', '$json', 'return ' + request.slice(3, -2));
+    assert.deepEqual(JSON.parse(submit(() => ({ first: () => item(dispatch) }), { body: issue })),
       { issue_id: 12, specification: dispatch.specification });
   }
   assert.deepEqual(select([...events, label(102, 'Approved', 'labeled', 'outsider')], [recorded]), []);

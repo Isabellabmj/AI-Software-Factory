@@ -1078,7 +1078,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        5824,
+        6160,
         -224
       ],
       "id": "9d62bb68-f995-4820-9e5b-c4937b41be1a",
@@ -1093,7 +1093,7 @@
     },
     {
       "parameters": {
-        "url": "={{ $(\"Acquire Task Lock\").first().json.owner === String($execution.id) ? (\"https://api.github.com/repos/Isabellabmj/AI-Software-Factory\" + (\"/issues/\" + $(\"Prepare Status Update\").item.json.issue_number + \"/timeline?per_page=100\")) : (() => { throw new Error(\"Run the workflow from its trigger to acquire the task lock\"); })() }}",
+        "url": "={{ $(\"Acquire Task Lock\").first().json.owner === String($execution.id) ? (\"https://api.github.com/repos/Isabellabmj/AI-Software-Factory\" + (\"/issues/\" + $json.issue_number + \"/timeline?per_page=100\")) : (() => { throw new Error(\"Run the workflow from its trigger to acquire the task lock\"); })() }}",
         "authentication": "predefinedCredentialType",
         "nodeCredentialType": "githubApi",
         "options": {
@@ -1122,7 +1122,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        6048,
+        5824,
         -224
       ],
       "id": "d7ec7bf0-1c19-4d28-ab8b-a7d60c32172a",
@@ -1137,7 +1137,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const task = $(\"Prepare Status Update\").itemMatching(0).json;\nconst issue = $(\"Refresh Linked Issue\").itemMatching(0).json.body;\nconst output = json => [{ json, pairedItem: { item: 0 } }];\nif (!issue || issue.number !== task.issue_number || issue.user?.login !== 'Isabellabmj' ||\n    issue.pull_request || !Array.isArray(issue.labels)) return output({ action: 'retry' });\nconst pages = $input.all().map(item => item.json.body);\nif (pages.some(page => !Array.isArray(page))) return output({ action: 'retry' });\nconst events = pages.flat();\nconst statusLabels = ['Ideas', 'Refining', 'Ready for approval', 'Approved', 'Building',\n  'Your QA', 'Waiting for you', 'Stuck', 'Done'];\nconst labels = issue.labels.map(label => label.name);\nfunction currentDispatch() {\n  const statuses = labels.filter(label => statusLabels.includes(label));\n  if (task.superseded || issue.state !== 'open' || statuses.length !== 1 || statuses[0] !== 'Building') {\n    return 'superseded';\n  }\n  // Start Task creates the dispatch row before assigning Building. GitHub records seconds.\n  const dispatched = Math.floor(Date.parse(task.dispatchCreatedAt) / 1000) * 1000;\n  if (!Number.isFinite(dispatched)) return 'retry';\n  const changes = events.filter(event =>\n    (event.event === 'labeled' || event.event === 'unlabeled') && statusLabels.includes(event.label?.name)\n  );\n  const firstBuilding = changes.findIndex(event => event.event === 'labeled' &&\n    event.label.name === 'Building' && Date.parse(event.created_at) >= dispatched);\n  if (firstBuilding < 0) return 'retry';\n  const building = changes[firstBuilding];\n  const later = changes.slice(firstBuilding + 1);\n  // A single label replacement may emit the removal after the addition.\n  if (later[0]?.event === 'unlabeled' && later[0].label.name === 'Approved' &&\n      later[0].created_at === building.created_at) later.shift();\n  return later.length ? 'superseded' : 'current';\n}\nconst dispatch = currentDispatch();\nif (dispatch === 'retry') return output({ action: 'retry' });\nif (dispatch === 'superseded') return output({ ...task, action: 'ack' });\nreturn output({ ...task, action: 'update',\n  labels: [...labels.filter(label => !statusLabels.includes(label)), task.target] });"
+        "jsCode": "const task = $(\"Prepare Status Update\").itemMatching(0).json;\nconst issue = $input.first().json.body;\nconst output = json => [{ json, pairedItem: { item: 0 } }];\nif (!issue || issue.number !== task.issue_number || issue.user?.login !== 'Isabellabmj' ||\n    issue.pull_request || !Array.isArray(issue.labels)) return output({ action: 'retry' });\nconst { pages } = $(\"Gather Refreshed Timeline\").itemMatching(0).json;\nif (pages.some(page => !Array.isArray(page))) return output({ action: 'retry' });\nconst events = pages.flat();\nconst statusLabels = ['Ideas', 'Refining', 'Ready for approval', 'Approved', 'Building',\n  'Your QA', 'Waiting for you', 'Stuck', 'Done'];\nconst labels = issue.labels.map(label => label.name);\nfunction currentDispatch() {\n  const statuses = labels.filter(label => statusLabels.includes(label));\n  if (task.superseded || issue.state !== 'open' || statuses.length !== 1 || statuses[0] !== 'Building') {\n    return 'superseded';\n  }\n  // Start Task creates the dispatch row before assigning Building. GitHub records seconds.\n  const dispatched = Math.floor(Date.parse(task.dispatchCreatedAt) / 1000) * 1000;\n  if (!Number.isFinite(dispatched)) return 'retry';\n  const changes = events.filter(event =>\n    (event.event === 'labeled' || event.event === 'unlabeled') && statusLabels.includes(event.label?.name)\n  );\n  const firstBuilding = changes.findIndex(event => event.event === 'labeled' &&\n    event.label.name === 'Building' && Date.parse(event.created_at) >= dispatched);\n  if (firstBuilding < 0) return 'retry';\n  const building = changes[firstBuilding];\n  const later = changes.slice(firstBuilding + 1);\n  // A single label replacement may emit the removal after the addition.\n  if (later[0]?.event === 'unlabeled' && later[0].label.name === 'Approved' &&\n      later[0].created_at === building.created_at) later.shift();\n  return later.length ? 'superseded' : 'current';\n}\nconst dispatch = currentDispatch();\nif (dispatch === 'retry') return output({ action: 'retry' });\nif (dispatch === 'superseded') return output({ ...task, action: 'ack' });\nreturn output({ ...task, action: 'update',\n  labels: [...labels.filter(label => !statusLabels.includes(label)), task.target] });"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -1480,6 +1480,19 @@
       "id": "321a8073-6fd3-469e-a466-026fb5d00592",
       "name": "Mark Result Processed",
       "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const task = $('Prepare Status Update').itemMatching(0).json;\nconst pages = $input.all().map(item => item.json.body);\nreturn [{ json: { issue_number: task.issue_number, pages }, pairedItem: { item: 0 } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6048,
+        -224
+      ],
+      "id": "5863f822-ef53-4f89-8454-bd6aeeb2fa3d",
+      "name": "Gather Refreshed Timeline"
     }
   ],
   "pinData": {},
@@ -1972,7 +1985,7 @@
       "main": [
         [
           {
-            "node": "Refresh Linked Issue",
+            "node": "Refresh Issue Timeline",
             "type": "main",
             "index": 0
           }
@@ -1983,7 +1996,7 @@
       "main": [
         [
           {
-            "node": "Refresh Issue Timeline",
+            "node": "Plan Issue Status",
             "type": "main",
             "index": 0
           }
@@ -2001,7 +2014,7 @@
       "main": [
         [
           {
-            "node": "Plan Issue Status",
+            "node": "Gather Refreshed Timeline",
             "type": "main",
             "index": 0
           }
@@ -2154,6 +2167,17 @@
         [
           {
             "node": "For Each Runner Task",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gather Refreshed Timeline": {
+      "main": [
+        [
+          {
+            "node": "Refresh Linked Issue",
             "type": "main",
             "index": 0
           }

@@ -43,10 +43,13 @@ const plan = (task, events = [building], issueData = issue) =>
   run('Plan Result Handling', events.map(event => response([event])), {
     'Validate Runner Result': task, 'Get Linked Issue': response(issueData),
   })[0];
-const refresh = (task, events = [building], issueData = issue) =>
-  run('Plan Issue Status', events.map(event => response([event])), {
-    'Prepare Status Update': task, 'Refresh Linked Issue': response(issueData),
-  })[0];
+const refresh = (task, events = [building], issueData = issue) => {
+  const upstream = { 'Prepare Status Update': task };
+  [upstream['Gather Refreshed Timeline']] = run(
+    'Gather Refreshed Timeline', events.map(event => response([event])), upstream,
+  );
+  return run('Plan Issue Status', [response(issueData)], upstream)[0];
+};
 
 test('selects durable dispatches once per run and detects newer attempts', () => {
   const [older, nextAttempt] = run('Select Pending Results', [
@@ -325,4 +328,25 @@ test('late terminal results only acknowledge closed issues, including closure du
   }
   assert.deepEqual(next('Is Superseded Result'), ['Prepare Acknowledgement']);
   assert.deepEqual(next('Can Finalize Status'), ['Prepare Acknowledgement']);
+});
+
+test('closure during the final timeline read is observed before writing status labels', () => {
+  const stored = { ...dispatch };
+  let issueData = issue;
+  const visited = fixtureRun(stored, name => {
+    switch (name) {
+      case 'Get Runner Result': return response(result('Question'));
+      case 'Get Linked Issue':
+      case 'Refresh Linked Issue': return response(issueData);
+      case 'Get Issue Timeline': return response([building, comment('<!-- factory-runner-result: ' + runId + ' -->')]);
+      case 'Refresh Issue Timeline':
+        issueData = { ...issue, state: 'closed', labels: labels('Done', 'bug') };
+        return [response([building]), response([])];
+      case 'Acknowledge Runner Result': return response(result('Question', { acknowledged: true }));
+      default: assert.fail('Unexpected step ' + name);
+    }
+  });
+  assert.ok(visited.indexOf('Refresh Linked Issue') > visited.indexOf('Refresh Issue Timeline'));
+  assert.ok(!visited.includes('Update Issue Status'));
+  assert.equal(stored.result_processed, true);
 });
