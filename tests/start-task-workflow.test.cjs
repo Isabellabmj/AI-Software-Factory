@@ -88,39 +88,70 @@ const dispatchLookup = { first: () => item(pending) };
 const runId = 'a'.repeat(32);
 const classify = response => run('Classify Runner Response', [response], { 'Prepare Dispatch': dispatchLookup });
 
-test('a fresh manual Stuck approval inserts a separate dispatch with an idempotent restart body', () => {
-  const prior = { ...pending, status: 'Stuck', run_id: runId, result_processed: true };
-  const stuck = { ...approval(), label: { name: 'Stuck' } };
-  const approved = { ...approval(), id: 300, created_at: '2026-12-01T10:02:00Z' };
-  const history = [prior];
-  const timeline = [comment(latest), stuck, { ...stuck, event: 'unlabeled' }, approved];
-  const [selected] = select([timeline], [issue], history);
-  assert.deepEqual(selected.json, {
-    issue_number: 12, branch: 'issue-12', specification: latest,
-    restart_from: runId, restart_approval_id: '300',
+for (const [label, status] of [['Stuck', 'Stuck'], ['Your QA', 'Done']]) {
+  test(`a fresh manual ${label} approval inserts a separate dispatch with an idempotent restart body`, () => {
+    const prior = { ...pending, status, run_id: runId, result_processed: true };
+    const previousLabel = { ...approval(), label: { name: label } };
+    const removal = { ...previousLabel, event: 'unlabeled' };
+    const approved = { ...approval(), id: 300, created_at: '2026-12-01T10:02:00Z' };
+    const history = [prior];
+    const timeline = [comment(latest), previousLabel, removal, approved];
+    const [selected] = select([timeline], [issue], history);
+    assert.deepEqual(selected.json, {
+      issue_number: 12, branch: 'issue-12', specification: latest,
+      restart_from: runId, restart_approval_id: '300',
+    });
+    const insert = node('Persist Dispatch').parameters;
+    assert.equal(insert.operation ?? 'insert', 'insert');
+    assert.equal(insert.dataTableId.value, 'factory_runner_tasks');
+    const dispatch = { id: 8, ...Object.fromEntries(Object.entries(insert.columns.value)
+      .map(([key, value]) => [key, value.startsWith('={{') ? evaluate(value, selected.json) : value])) };
+    const upstream = { 'Check Unfinished Dispatch': { first: () => item(dispatch) } };
+    const [retry] = run('Allow Retry for Same Issue', [issue], upstream);
+    const body = node('Submit to Runner').parameters.body;
+    assert.equal(evaluate(body, {}, retry.json), evaluate(body, {}, dispatch));
+    assert.deepEqual(JSON.parse(evaluate(body, {}, dispatch)), {
+      issue_id: 12, specification: latest, restart_from: runId,
+    });
+    const nextRun = 'b'.repeat(32);
+    const finished = { ...dispatch, status, run_id: nextRun, result_processed: true };
+    assert.deepEqual(select([timeline], [issue], [...history, finished]), []);
+    const nextApproval = { ...approved, id: 301 };
+    assert.equal(select([[...timeline, previousLabel, removal, nextApproval]], [issue], [...history, finished])[0]
+      .json.restart_from, nextRun);
+    assert.deepEqual(select([[...timeline.slice(0, -1), { ...approved, actor: { login: 'other' } }]],
+      [issue], history), []);
+    assert.deepEqual(select([timeline], [issue], [{ ...prior, status: 'Running' }]), []);
+    assert.equal(prior.run_id, runId);
   });
-  const insert = node('Persist Dispatch').parameters;
-  assert.equal(insert.operation ?? 'insert', 'insert');
-  assert.equal(insert.dataTableId.value, 'factory_runner_tasks');
-  const dispatch = { id: 8, ...Object.fromEntries(Object.entries(insert.columns.value)
-    .map(([key, value]) => [key, value.startsWith('={{') ? evaluate(value, selected.json) : value])) };
-  const upstream = { 'Check Unfinished Dispatch': { first: () => item(dispatch) } };
-  const [retry] = run('Allow Retry for Same Issue', [issue], upstream);
-  const body = node('Submit to Runner').parameters.body;
-  assert.equal(evaluate(body, {}, retry.json), evaluate(body, {}, dispatch));
-  assert.deepEqual(JSON.parse(evaluate(body, {}, dispatch)), {
-    issue_id: 12, specification: latest, restart_from: runId,
-  });
-  const nextRun = 'b'.repeat(32);
-  const finished = { ...dispatch, status: 'Stuck', run_id: nextRun };
-  assert.deepEqual(select([timeline], [issue], [...history, finished]), []);
-  const nextApproval = { ...approved, id: 301 };
-  assert.equal(select([[...timeline, stuck, nextApproval]], [issue], [...history, finished])[0]
-    .json.restart_from, nextRun);
-  assert.deepEqual(select([[...timeline.slice(0, -1), { ...approved, actor: { login: 'other' } }]],
-    [issue], history), []);
-  assert.deepEqual(select([timeline], [issue], [{ ...prior, status: 'Running' }]), []);
-  assert.equal(prior.run_id, runId);
+}
+
+test('QA reapproval waits for label removal and the previous Done result to be processed', () => {
+  const prior = { ...pending, status: 'Done', run_id: runId, result_processed: true };
+  const qa = { ...approval(), label: { name: 'Your QA' } };
+  const approved = { ...approval(), id: 300 };
+  const beforeRemoval = [comment(latest), qa, approved];
+  const afterRemoval = [...beforeRemoval, { ...qa, event: 'unlabeled' }];
+  assert.deepEqual(select([beforeRemoval], [issue], [prior]), []);
+  for (const history of [[], [{ ...prior, result_processed: false }], [{ ...prior, status: 'Rejected' }]]) {
+    assert.deepEqual(select([afterRemoval], [issue], history), []);
+  }
+  assert.equal(select([afterRemoval], [issue], [prior])[0].json.restart_from, runId);
+});
+
+test('only an approval after the latest entry into QA can restart the task', () => {
+  const prior = { ...pending, status: 'Done', run_id: runId, result_processed: true };
+  const qa = { ...approval(), label: { name: 'Your QA' } };
+  const removeQA = { ...qa, event: 'unlabeled' };
+  const staleApproval = { ...approval(), id: 300 };
+  const newApproval = { ...approval(), id: 301 };
+  for (const events of [
+    [comment(latest), staleApproval, qa, removeQA],
+    [comment(latest), qa, removeQA, staleApproval, qa, removeQA],
+  ]) {
+    assert.deepEqual(select([events], [issue], [prior]), []);
+    assert.equal(select([events, [newApproval]], [issue, issue], [prior])[0].json.restart_approval_id, '301');
+  }
 });
 
 test('persisted dispatch is replayed byte for byte, including when its issue is already Building', () => {
