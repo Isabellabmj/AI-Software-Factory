@@ -3,6 +3,7 @@
 const game = createGame();
 const boardElement = document.querySelector('#board');
 const turnElement = document.querySelector('#turn');
+const moveCountElement = document.querySelector('#move-count');
 const pieces = {
   king: ['♚', 'konge'],
   queen: ['♛', 'dronning'],
@@ -29,6 +30,8 @@ const squares = game.board.map((_, index) => {
 function render() {
   const status = colors[game.turn] + ' i træk';
   if (turnElement.textContent !== status) turnElement.textContent = status;
+  const moveCountText = 'Antal træk: ' + game.moveCount;
+  if (moveCountElement.textContent !== moveCountText) moveCountElement.textContent = moveCountText;
   game.board.forEach((piece, index) => {
     const square = squares[index];
     const coordinate = 'abcdefgh'[index % 8] + (8 - Math.floor(index / 8));

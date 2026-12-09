@@ -21,6 +21,7 @@ test('all 64 squares have the correct starting positions', () => {
   ]);
   assert.equal(game.turn, 'white');
   assert.equal(game.selected, null);
+  assert.equal(game.moveCount, 0);
 });
 
 test('only the current player can select a piece, and selection can change or clear', () => {
@@ -36,6 +37,9 @@ test('only the current player can select a piece, and selection can change or cl
   game.selectSquare(49);
   assert.equal(game.selected, null);
   assert.equal(game.turn, 'white');
+  game.selectSquare(-1);
+  game.selectSquare(64);
+  assert.equal(game.moveCount, 0);
 });
 
 test('moving to an empty square and capturing each pass the turn', () => {
@@ -46,6 +50,7 @@ test('moving to an empty square and capturing each pass the turn', () => {
   assert.deepEqual(game.board[24], { color: 'white', type: 'pawn' });
   assert.equal(game.selected, null);
   assert.equal(game.turn, 'black');
+  assert.equal(game.moveCount, 1);
   game.selectSquare(24);
   assert.equal(game.selected, null);
   game.selectSquare(1);
@@ -55,14 +60,17 @@ test('moving to an empty square and capturing each pass the turn', () => {
   assert.equal(game.board.filter(Boolean).length, 31);
   assert.equal(game.selected, null);
   assert.equal(game.turn, 'white');
+  assert.equal(game.moveCount, 2);
+  assert.equal(createGame().moveCount, 0);
 });
 
 test('browser scripts render the board and update it when squares are clicked', () => {
   const squares = [];
   const turn = {};
+  const moveCount = {};
   const board = { append: square => squares.push(square) };
   const document = {
-    querySelector: selector => ({ '#board': board, '#turn': turn })[selector],
+    querySelector: selector => ({ '#board': board, '#turn': turn, '#move-count': moveCount })[selector],
     createElement(tag) {
       assert.equal(tag, 'button');
       const attributes = {};
@@ -83,6 +91,8 @@ test('browser scripts render the board and update it when squares are clicked', 
     runInContext(readFileSync(join(__dirname, script), 'utf8'), context, { filename: script });
   }
   assert.equal(squares.length, 64);
+  assert.match(readFileSync(join(__dirname, 'index.html'), 'utf8'), /id="move-count"/);
+  assert.equal(moveCount.textContent, 'Antal træk: 0');
   assert.equal(squares.filter(square => square.textContent).length, 32);
   const darkSquares = squares.flatMap((square, index) => square.classList.has('dark') ? [index] : []);
   assert.equal(darkSquares.length, 32);
@@ -94,8 +104,14 @@ test('browser scripts render the board and update it when squares are clicked', 
   assert.equal(squares[8].attributes['aria-pressed'], 'false');
   squares[48].click();
   assert.equal(squares[48].attributes['aria-pressed'], 'true');
+  assert.equal(moveCount.textContent, 'Antal træk: 0');
   squares[32].click();
   assert.equal(squares[48].attributes['aria-label'], 'a2, tomt felt');
   assert.equal(squares[32].attributes['aria-label'], 'a4, hvid bonde');
+  assert.equal(moveCount.textContent, 'Antal træk: 1');
   assert.equal(turn.textContent, 'Sort i træk');
+  squares[1].click();
+  squares[32].click();
+  assert.equal(moveCount.textContent, 'Antal træk: 2');
+  assert.equal(turn.textContent, 'Hvid i træk');
 });
