@@ -39,7 +39,9 @@ Under Task Lock gemmer Refine Task svaret før overgangen til `Approved`. Ved et
 
 Tilføj de to genstartskolonner til den eksisterende tabel, og opdatér Runneren, før den nye version af Start Task importeres. Runneren opgraderer sin eksisterende SQLite-database og bevarer tidligere resultater.
 
-Isabellabmj kan ændre labelen fra `Stuck` til `Approved` uden at ændre den godkendte specifikation. Start Task opretter en ny række under Task Lock. Runneren tildeler et nyt Run ID og bruger referencen til den tidligere kørsel til at returnere samme nye Run ID ved gentagne HTTP-anmodninger. Tidligere rækker og resultater er fortsat tilgængelige.
+Isabellabmj kan manuelt fjerne labelen `Stuck` eller `Your QA` og tilføje `Approved` uden at ændre den godkendte specifikation. Ved genapproval fra `Your QA` afventer Start Task, at begge labelændringer er registreret, og at Collect Results har kvitteret for den seneste `Done`-kørsel.
+
+Start Task genbruger genstartsmekanismen fra `Stuck`. Under Task Lock opretter workflowet en ny række i `factory_runner_tasks` med GitHub-hændelsens ID i `restart_approval_id` og den forrige kørsels Run ID i `restart_from`. En godkendelse, der allerede er registreret i tabellen, opretter ingen ny række. Runneren tildeler et nyt Run ID og bruger `restart_from` til at returnere samme nye Run ID ved gentagne HTTP-anmodninger. Tidligere tabelrækker samt Runnerens Run IDs, status og resultater kan stadig læses. En ny udviklingskørsel bruger den eksisterende issue-branch.
 
 ## Genforsøg og afvisninger
 
@@ -58,5 +60,5 @@ Ved Human QA skal Isabellabmj importere workflowet og kontrollere følgende i n8
 2. Afprøv en godkendelse fra en anden bruger og et allerede åbent `Building` issue. Kontrollér, at der ikke afsendes en ny opgave.
 3. Afprøv en utilgængelig eller optaget Runner og kontrollér, at samme række og request body bruges næste minut. Afbryd en kørsel efter en accepteret afsendelse og før **Store Run ID**. Kontrollér, at genforsøget på det nuværende `Building` issue gemmer Runnerens oprindelige Run ID.
 4. Afprøv en ugyldig specifikation og en forkert API-nøgle i et testmiljø. Kontrollér `Stuck`, forklaringen i issue-kommentaren og `Rejected` i tabellen.
-5. Skift en testopgave fra `Stuck` til `Approved` med uændret specifikation. Kontrollér, at den nye tabelrække får et nyt Run ID, og at den tidligere række og dens Runner-resultat stadig kan læses. Gentag HTTP-anmodningen, og kontrollér, at den returnerer det nye Run ID.
+5. Skift en testopgave fra henholdsvis `Stuck` og `Your QA` til `Approved` med uændret specifikation. Kontrollér, at den nye tabelrække får et nyt Run ID, og at den tidligere række og dens Runner-resultat stadig kan læses. Gentag HTTP-anmodningen, og kontrollér, at den returnerer det nye Run ID.
 6. Genstart n8n og kontrollér, at tabellen fortsat indeholder rækkerne, og at **Release Task Lock** frigiver låsen efter håndterede forsøg.

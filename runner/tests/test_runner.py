@@ -213,6 +213,27 @@ class API(unittest.TestCase):
         self.assertNotEqual(run_id, restarted["run_id"])
         self.assertEqual(Store(path).get(run_id), original)
 
+    def test_repeated_qa_reapprovals_keep_each_done_result(self):
+        run_id = self.post().json["run_id"]
+        history = {}
+        for summary in ("First QA result", "Second QA result"):
+            self.assertEqual(self.store.claim()["run_id"], run_id)
+            self.store.finish(run_id, {**DONE, "summary": summary})
+            history[run_id] = self.store.acknowledge(run_id)
+
+            restart = self.post(restart_from=run_id)
+            self.assertEqual(restart.status_code, 202)
+            replay = self.post(restart_from=run_id)
+            self.assertEqual(replay.status_code, 200)
+            self.assertEqual(replay.json["run_id"], restart.json["run_id"])
+            self.assertEqual(self.post(99).status_code, 409)
+            run_id = restart.json["run_id"]
+            self.assertNotIn(run_id, history)
+
+        reopened = Store(self.path)
+        for previous_id, result in history.items():
+            self.assertEqual(reopened.get(previous_id), result)
+
     def test_issue_marked_stuck_after_done_can_restart_then_resume_a_question(self):
         first = self.post().json["run_id"]
         self.store.claim()
