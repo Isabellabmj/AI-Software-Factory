@@ -15,7 +15,12 @@ class Store:
     def __init__(self, path):
         self.path = path
         with closing(self.connect()) as db, db:
-            db.executescript("""
+            db.execute("BEGIN IMMEDIATE")
+            columns = db.execute("PRAGMA table_info(tasks)").fetchall()
+            legacy = columns and all(column["name"] != "restart_from" for column in columns)
+            if legacy:
+                db.execute("ALTER TABLE tasks RENAME TO legacy_tasks")
+            db.execute("""
                 CREATE TABLE IF NOT EXISTS tasks (
                     run_id TEXT PRIMARY KEY,
                     issue_id INTEGER NOT NULL,
@@ -24,10 +29,23 @@ class Store:
                     phase TEXT NOT NULL,
                     result TEXT,
                     acknowledged INTEGER NOT NULL DEFAULT 0,
-                    UNIQUE (issue_id, spec_hash)
-                );
+                    restart_from TEXT UNIQUE
+                )
+            """)
+            if legacy:
+                db.execute("""
+                    INSERT INTO tasks (run_id, issue_id, spec_hash, specification, phase, result, acknowledged)
+                    SELECT run_id, issue_id, spec_hash, specification, phase, result, acknowledged
+                    FROM legacy_tasks ORDER BY rowid
+                """)
+                db.execute("DROP TABLE legacy_tasks")
+            db.execute("""
+                CREATE UNIQUE INDEX IF NOT EXISTS one_original_submission
+                ON tasks (issue_id, spec_hash) WHERE restart_from IS NULL
+            """)
+            db.execute("""
                 CREATE UNIQUE INDEX IF NOT EXISTS one_active_task
-                ON tasks ((1)) WHERE phase IN ('Queued', 'Running');
+                ON tasks ((1)) WHERE phase IN ('Queued', 'Running')
             """)
 
     def connect(self):
@@ -35,24 +53,38 @@ class Store:
         db.row_factory = sqlite3.Row
         return db
 
-    def submit(self, issue_id, specification):
+    def submit(self, issue_id, specification, restart_from=None):
         digest = hashlib.sha256(specification.encode("utf-8")).hexdigest()
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            existing = db.execute(
-                "SELECT * FROM tasks WHERE issue_id = ? AND spec_hash = ?", (issue_id, digest),
-            ).fetchone()
+            if restart_from is None:
+                existing = db.execute("""
+                    SELECT * FROM tasks WHERE issue_id = ? AND spec_hash = ? AND restart_from IS NULL
+                """, (issue_id, digest)).fetchone()
+            else:
+                existing = db.execute("SELECT * FROM tasks WHERE restart_from = ?", (restart_from,)).fetchone()
             if existing:
+                if existing["issue_id"] != issue_id or existing["spec_hash"] != digest:
+                    raise Busy("Restart does not match the recorded submission")
                 return self.public(existing), False
             if db.execute("SELECT 1 FROM tasks WHERE phase IN ('Queued', 'Running')").fetchone():
                 raise Busy("Another development task is active")
-            if db.execute("SELECT 1 FROM tasks WHERE issue_id = ? AND phase = 'Done'", (issue_id,)).fetchone():
+            latest = db.execute(
+                "SELECT * FROM tasks WHERE issue_id = ? ORDER BY rowid DESC LIMIT 1", (issue_id,),
+            ).fetchone()
+            if restart_from is not None:
+                # GitHub can mark an issue Stuck after its Runner result was handled.
+                if (not latest or latest["run_id"] != restart_from or
+                        (latest["phase"] != "Stuck" and
+                         not (latest["phase"] in ("Done", "Question") and latest["acknowledged"]))):
+                    raise Busy("Restart must reference the latest eligible run")
+            elif latest and latest["phase"] == "Done":
                 raise Busy("This issue already has a Done result")
             run_id = uuid.uuid4().hex
             row = db.execute("""
-                INSERT INTO tasks (run_id, issue_id, spec_hash, specification, phase)
-                VALUES (?, ?, ?, ?, 'Queued') RETURNING *
-            """, (run_id, issue_id, digest, specification)).fetchone()
+                INSERT INTO tasks (run_id, issue_id, spec_hash, specification, phase, restart_from)
+                VALUES (?, ?, ?, ?, 'Queued', ?) RETURNING *
+            """, (run_id, issue_id, digest, specification, restart_from)).fetchone()
             return self.public(row), True
 
     def claim(self):

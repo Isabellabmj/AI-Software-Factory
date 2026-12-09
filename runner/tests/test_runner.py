@@ -1,8 +1,10 @@
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 from pathlib import Path
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -17,7 +19,7 @@ from runner.__main__ import exclusive_runner, worker_loop
 from runner.app import create_app
 from runner.development import Development, REPOSITORY, read_result
 from runner.processes import CommandError, CommandRunner, WindowsJob, windows_environment
-from runner.store import Busy, Store
+from runner.store import Busy, Store, stuck
 
 
 DONE = {"status": "Done", "summary": "Implemented", "questions": [], "errors": []}
@@ -36,9 +38,9 @@ class API(unittest.TestCase):
         self.client = self.app.test_client()
         self.headers = {"X-API-Key": KEY}
 
-    def post(self, issue_id=12, specification="Approved spec"):
+    def post(self, issue_id=12, specification="Approved spec", **fields):
         return self.client.post("/tasks", headers=self.headers,
-                                json={"issue_id": issue_id, "specification": specification})
+                                json={"issue_id": issue_id, "specification": specification, **fields})
 
     def test_authentication_and_invalid_payloads(self):
         self.assertEqual(self.client.post("/tasks", json={}).status_code, 401)
@@ -145,6 +147,84 @@ class API(unittest.TestCase):
         self.assertEqual(claimed["run_id"], resumed.json["run_id"])
         self.assertEqual(claimed["specification"], specification)
         self.assertEqual(self.store.get(first["run_id"]), previous)
+
+    def test_manual_restart_is_idempotent_and_preserves_every_result(self):
+        first = self.post().json["run_id"]
+        self.store.claim()
+        self.store.finish(first, stuck("Original failure"))
+        original = self.store.acknowledge(first)
+        self.assertEqual(self.post().json, original)
+        self.assertIsNone(self.store.claim())
+        self.assertEqual(self.post(restart_from=None).status_code, 400)
+        self.assertEqual(self.post(99, restart_from=first).status_code, 409)
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            admissions = list(pool.map(lambda _: self.store.submit(12, "Approved spec", first), range(8)))
+        self.assertEqual(sum(created for _, created in admissions), 1)
+        second_ids = {row["run_id"] for row, _ in admissions}
+        self.assertEqual(len(second_ids), 1)
+        second = second_ids.pop()
+        self.assertNotEqual(first, second)
+        self.assertEqual(self.post(99).status_code, 409)
+        self.assertEqual(self.post(restart_from=second).status_code, 409)
+        self.assertEqual(self.post(12, "Different", restart_from=first).status_code, 409)
+
+        self.assertEqual(self.store.claim()["run_id"], second)
+        self.store.finish(second, stuck("Second failure"))
+        self.store = Store(self.path)
+        self.client = create_app(self.store, KEY, self.wake.set).test_client()
+        replay = self.post(restart_from=first)
+        self.assertEqual(replay.status_code, 200)
+        self.assertEqual(replay.json["run_id"], second)
+        self.assertIsNone(self.store.claim())
+        third = self.post(restart_from=second)
+        self.assertEqual(third.status_code, 202)
+        self.assertNotIn(third.json["run_id"], {first, second})
+        self.assertEqual(self.client.get("/tasks/" + first, headers=self.headers).json, original)
+        self.assertEqual(self.store.get(second)["errors"], ["Second failure"])
+
+    def test_legacy_database_migration_preserves_acknowledged_results(self):
+        path = self.path.with_name("legacy.sqlite3")
+        db = sqlite3.connect(path)
+        try:
+            db.executescript("""
+                CREATE TABLE tasks (
+                    run_id TEXT PRIMARY KEY, issue_id INTEGER NOT NULL, spec_hash TEXT NOT NULL,
+                    specification TEXT NOT NULL, phase TEXT NOT NULL, result TEXT,
+                    acknowledged INTEGER NOT NULL DEFAULT 0, UNIQUE (issue_id, spec_hash)
+                );
+                CREATE UNIQUE INDEX one_active_task
+                ON tasks ((1)) WHERE phase IN ('Queued', 'Running');
+            """)
+            run_id = "a" * 32
+            digest = hashlib.sha256(b"Approved spec").hexdigest()
+            db.execute("INSERT INTO tasks VALUES (?, 12, ?, 'Approved spec', 'Stuck', ?, 1)",
+                       (run_id, digest, json.dumps(stuck("Legacy failure"))))
+            db.commit()
+        finally:
+            db.close()
+        migrated = Store(path)
+        original = migrated.get(run_id)
+        self.assertTrue(original["acknowledged"])
+        self.assertEqual(original["errors"], ["Legacy failure"])
+        self.assertEqual(migrated.submit(12, "Approved spec"), (original, False))
+        restarted, created = migrated.submit(12, "Approved spec", run_id)
+        self.assertTrue(created)
+        self.assertNotEqual(run_id, restarted["run_id"])
+        self.assertEqual(Store(path).get(run_id), original)
+
+    def test_issue_marked_stuck_after_done_can_restart_then_resume_a_question(self):
+        first = self.post().json["run_id"]
+        self.store.claim()
+        self.store.finish(first, DONE)
+        self.assertEqual(self.post(restart_from=first).status_code, 409)
+        self.store.acknowledge(first)
+        restart = self.post(restart_from=first)
+        self.assertEqual(restart.status_code, 202)
+        self.assertEqual(self.store.claim()["run_id"], restart.json["run_id"])
+        self.store.finish(restart.json["run_id"], QUESTION)
+        self.assertEqual(self.post(12, "Approved spec with answer").status_code, 202)
+        self.assertEqual(self.store.get(first)["status"], "Done")
 
     def test_git_codex_and_unexpected_failures_record_safe_stuck_results(self):
         for issue, error, expected in [

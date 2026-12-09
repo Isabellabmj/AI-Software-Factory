@@ -25,10 +25,10 @@ const approval = (login = owner, event = 'labeled') => ({
 });
 const first = '[AI-REFINEMENT]\nFirst';
 const latest = '[AI-REFINEMENT]\r\nLatest specification  \n';
-function select(pages, issues = pages.map(() => issue)) {
+function select(pages, issues = pages.map(() => issue), history = []) {
   return run('Select Task', pages.map(body => ({ body })), {
     'Restore Approved Tasks': { itemMatching: index => item(issues[index]) },
-    'Read Dispatch History': { all: () => [] },
+    'Read Dispatch History': { all: () => history.map(item) },
   });
 }
 
@@ -87,6 +87,41 @@ const pending = { id: 7, issue_number: 12, branch: 'issue-12', specification: la
 const dispatchLookup = { first: () => item(pending) };
 const runId = 'a'.repeat(32);
 const classify = response => run('Classify Runner Response', [response], { 'Prepare Dispatch': dispatchLookup });
+
+test('a fresh manual Stuck approval inserts a separate dispatch with an idempotent restart body', () => {
+  const prior = { ...pending, status: 'Stuck', run_id: runId, result_processed: true };
+  const stuck = { ...approval(), label: { name: 'Stuck' } };
+  const approved = { ...approval(), id: 300, created_at: '2026-12-01T10:02:00Z' };
+  const history = [prior];
+  const timeline = [comment(latest), stuck, { ...stuck, event: 'unlabeled' }, approved];
+  const [selected] = select([timeline], [issue], history);
+  assert.deepEqual(selected.json, {
+    issue_number: 12, branch: 'issue-12', specification: latest,
+    restart_from: runId, restart_approval_id: '300',
+  });
+  const insert = node('Persist Dispatch').parameters;
+  assert.equal(insert.operation ?? 'insert', 'insert');
+  assert.equal(insert.dataTableId.value, 'factory_runner_tasks');
+  const dispatch = { id: 8, ...Object.fromEntries(Object.entries(insert.columns.value)
+    .map(([key, value]) => [key, value.startsWith('={{') ? evaluate(value, selected.json) : value])) };
+  const upstream = { 'Check Unfinished Dispatch': { first: () => item(dispatch) } };
+  const [retry] = run('Allow Retry for Same Issue', [issue], upstream);
+  const body = node('Submit to Runner').parameters.body;
+  assert.equal(evaluate(body, {}, retry.json), evaluate(body, {}, dispatch));
+  assert.deepEqual(JSON.parse(evaluate(body, {}, dispatch)), {
+    issue_id: 12, specification: latest, restart_from: runId,
+  });
+  const nextRun = 'b'.repeat(32);
+  const finished = { ...dispatch, status: 'Stuck', run_id: nextRun };
+  assert.deepEqual(select([timeline], [issue], [...history, finished]), []);
+  const nextApproval = { ...approved, id: 301 };
+  assert.equal(select([[...timeline, stuck, nextApproval]], [issue], [...history, finished])[0]
+    .json.restart_from, nextRun);
+  assert.deepEqual(select([[...timeline.slice(0, -1), { ...approved, actor: { login: 'other' } }]],
+    [issue], history), []);
+  assert.deepEqual(select([timeline], [issue], [{ ...prior, status: 'Running' }]), []);
+  assert.equal(prior.run_id, runId);
+});
 
 test('persisted dispatch is replayed byte for byte, including when its issue is already Building', () => {
   assert.deepEqual(next('Select Task'), ['Persist Dispatch']);
