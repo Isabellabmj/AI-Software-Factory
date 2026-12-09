@@ -28,6 +28,7 @@ const latest = '[AI-REFINEMENT]\r\nLatest specification  \n';
 function select(pages, issues = pages.map(() => issue)) {
   return run('Select Task', pages.map(body => ({ body })), {
     'Restore Approved Tasks': { itemMatching: index => item(issues[index]) },
+    'Read Dispatch History': { all: () => [] },
   });
 }
 

@@ -126,14 +126,25 @@ class API(unittest.TestCase):
                 self.assertIsNone(restarted.claim())
         self.assertEqual(self.post(3, "Revised").status_code, 202)
 
-    def test_a_revised_specification_after_question_has_its_own_run_id(self):
+    def test_an_answer_after_question_has_its_own_run_id(self):
         first = self.post().json
         self.store.claim()
         self.store.finish(first["run_id"], QUESTION)
-        revised = self.post(12, "Revised specification")
-        self.assertEqual(revised.status_code, 202)
-        self.assertNotEqual(revised.json["run_id"], first["run_id"])
-        self.assertEqual(self.post().json["run_id"], first["run_id"])
+        self.store.acknowledge(first["run_id"])
+        previous = self.store.get(first["run_id"])
+        specification = ("Approved spec\n\n## Afklaring til Coding Agent\n\n"
+                         "## Spørgsmål fra Coding Agent\n\n- Which option?\n\n"
+                         "### Svar fra Isabellabmj (GitHub-kommentar 26)\n\nUse option B.")
+        resumed = self.post(12, specification)
+        self.assertEqual(resumed.status_code, 202)
+        self.assertNotEqual(resumed.json["run_id"], first["run_id"])
+        retry = self.post(12, specification)
+        self.assertEqual(retry.status_code, 200)
+        self.assertEqual(retry.json["run_id"], resumed.json["run_id"])
+        claimed = self.store.claim()
+        self.assertEqual(claimed["run_id"], resumed.json["run_id"])
+        self.assertEqual(claimed["specification"], specification)
+        self.assertEqual(self.store.get(first["run_id"]), previous)
 
     def test_git_codex_and_unexpected_failures_record_safe_stuck_results(self):
         for issue, error, expected in [

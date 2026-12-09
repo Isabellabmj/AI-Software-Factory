@@ -504,6 +504,244 @@
         }
       },
       "retryOnFail": true
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "factory_runner_tasks",
+          "mode": "name"
+        },
+        "returnAll": true
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        224,
+        448
+      ],
+      "id": "1e4d03de-230d-4bbc-a3e2-9ccbda7b2a44",
+      "name": "Read Question Dispatches",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "resource": "repository",
+        "owner": {
+          "__rl": true,
+          "value": "={{ $(\"Acquire Task Lock\").first().json.owner === String($execution.id) ? (\"Isabellabmj\") : (() => { throw new Error(\"Run the workflow from its trigger to acquire the task lock\"); })() }}",
+          "mode": "list",
+          "cachedResultName": "Isabellabmj",
+          "cachedResultUrl": "https://github.com/Isabellabmj"
+        },
+        "repository": {
+          "__rl": true,
+          "value": "AI-Software-Factory",
+          "mode": "list",
+          "cachedResultName": "AI-Software-Factory",
+          "cachedResultUrl": "https://github.com/Isabellabmj/AI-Software-Factory"
+        },
+        "returnAll": true,
+        "getRepositoryIssuesFilters": {
+          "labels": "Waiting for you",
+          "state": "open"
+        }
+      },
+      "type": "n8n-nodes-base.github",
+      "typeVersion": 1.1,
+      "position": [
+        448,
+        448
+      ],
+      "id": "e654a842-33e0-40f6-901a-51d9e4bb32d1",
+      "name": "Get Waiting Tasks",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "url": "={{ $(\"Acquire Task Lock\").first().json.owner === String($execution.id) ? (\"https://api.github.com/repos/Isabellabmj/AI-Software-Factory/issues/\" + $json.number + \"/timeline?per_page=100\") : (() => { throw new Error(\"Run the workflow from its trigger to acquire the task lock\"); })() }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          },
+          "pagination": {
+            "pagination": {
+              "paginationMode": "responseContainsNextURL",
+              "nextURL": "={{ ($response.headers.link ?? \"\").match(/<([^>]+)>; rel=\"next\"/)?.[1] }}",
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !($response.headers.link ?? \"\").includes('rel=\"next\"') }}"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        672,
+        448
+      ],
+      "id": "61956bb0-948e-4b8b-8ed5-c47a192424ec",
+      "name": "Get Waiting Timeline",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "if ($(\"Acquire Task Lock\").first().json.owner !== String($execution.id)) throw new Error(\"Run the workflow from its trigger to acquire the task lock\");\nconst owner = 'Isabellabmj';\nconst statuses = ['Ideas', 'Refining', 'Ready for approval', 'Approved', 'Building', 'Your QA', 'Waiting for you', 'Stuck', 'Done'];\nconst dispatches = new Map();\nfor (const { json: row } of $('Read Question Dispatches').all()) {\n  if (Number.isSafeInteger(row.id) && row.id > (dispatches.get(row.issue_number)?.id ?? 0)) {\n    dispatches.set(row.issue_number, row);\n  }\n}\nconst issues = new Map();\nfor (const [index, page] of $input.all().entries()) {\n  const issue = $('Get Waiting Tasks').itemMatching(index).json;\n  if (issue.pull_request || issue.user?.login !== owner || issue.state !== 'open') continue;\n  const labels = issue.labels.map(label => label.name);\n  const current = labels.filter(label => statuses.includes(label));\n  if (current.length !== 1 || current[0] !== 'Waiting for you') continue;\n  if (!Array.isArray(page.json.body)) throw new Error('Invalid issue timeline');\n  if (!issues.has(issue.number)) issues.set(issue.number, { issue, labels, events: [], index });\n  issues.get(issue.number).events.push(...page.json.body);\n}\n\nconst answers = [];\nfor (const { issue, labels, events, index } of issues.values()) {\n  const row = dispatches.get(issue.number);\n  if (row?.status !== 'Question' || row.result_processed !== true ||\n      !/^[a-f0-9]{32}$/.test(row.run_id) || !row.specification) continue;\n  const isOwnerComment = event => event.event === 'commented' && event.user?.login === owner &&\n    typeof event.body === 'string' && !event.performed_via_github_app;\n  const questionIndex = events.findLastIndex(event => event.event === 'commented' &&\n    event.user?.login === owner && /^<!-- factory-runner-result: [a-f0-9]{32} -->\\r?\\n\\r?\\n## Spørgsmål fra Coding Agent\\r?\\n/.test(event.body ?? ''));\n  const question = events[questionIndex];\n  if (!question?.body.startsWith('<!-- factory-runner-result: ' + row.run_id + ' -->')) continue;\n  const waitingEvents = events.slice(questionIndex + 1).filter(event =>\n    event.event === 'labeled' && event.label?.name === 'Waiting for you');\n  const waiting = waitingEvents[0];\n  if (waitingEvents.length !== 1 || waiting.actor?.login !== owner || !Number.isSafeInteger(waiting.id)) continue;\n\n  const plan = { id: row.id, run_id: row.run_id, number: issue.number,\n    labels: [...labels.filter(label => !statuses.includes(label)), 'Approved'] };\n  if (row.resume_answer) {\n    // The chosen answer survives a failed GitHub label update.\n    if (JSON.parse(row.resume_answer).waiting_id === waiting.id) {\n      answers.push({ json: { ...plan, recorded: true }, pairedItem: { item: index } });\n    }\n    continue;\n  }\n  const answer = events.slice(questionIndex + 1).find(event =>\n    isOwnerComment(event) && Number.isSafeInteger(event.id) && event.body.trim() &&\n    !/^\\s*\\[AI-REFINEMENT\\]/.test(event.body) && !/<!--\\s*factory-[\\w-]+:/.test(event.body));\n  if (!answer) continue;\n  const questionBody = question.body.slice(question.body.indexOf('## Spørgsmål fra Coding Agent'));\n  const specification = row.specification + '\\n\\n## Afklaring til Coding Agent\\n\\n' +\n    questionBody + '\\n\\n### Svar fra Isabellabmj (GitHub-kommentar ' + answer.id + ')\\n\\n' + answer.body;\n  const resume_answer = JSON.stringify({ waiting_id: waiting.id, answer_id: answer.id, specification });\n  answers.push({ json: { ...plan, recorded: false, resume_answer }, pairedItem: { item: index } });\n}\nreturn answers;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        904,
+        448
+      ],
+      "id": "237b8e7b-3567-464c-bedb-264646116400",
+      "name": "Plan Answer"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "be880a5e-e908-4e5b-bfe4-df45c961aa91",
+              "leftValue": "={{ $json.recorded }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1128,
+        448
+      ],
+      "id": "41ec2330-2ec1-44d6-a7de-c9d51bc6418e",
+      "name": "Answer Already Recorded"
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "value": "factory_runner_tasks",
+          "mode": "name"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $(\"Acquire Task Lock\").first().json.owner === String($execution.id) ? (String($json.id)) : (() => { throw new Error(\"Run the workflow from its trigger to acquire the task lock\"); })() }}"
+            },
+            {
+              "keyName": "run_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.run_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "resume_answer": "={{ $json.resume_answer }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "resume_answer",
+              "displayName": "resume_answer",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        1352,
+        496
+      ],
+      "id": "6b4b153e-7479-466b-b349-e3777e3cfe90",
+      "name": "Record Answer"
+    },
+    {
+      "parameters": {
+        "operation": "edit",
+        "owner": {
+          "__rl": true,
+          "value": "={{ $(\"Acquire Task Lock\").first().json.owner === String($execution.id) ? (\"Isabellabmj\") : (() => { throw new Error(\"Run the workflow from its trigger to acquire the task lock\"); })() }}",
+          "mode": "list",
+          "cachedResultName": "Isabellabmj",
+          "cachedResultUrl": "https://github.com/Isabellabmj"
+        },
+        "repository": {
+          "__rl": true,
+          "value": "AI-Software-Factory",
+          "mode": "list",
+          "cachedResultName": "AI-Software-Factory",
+          "cachedResultUrl": "https://github.com/Isabellabmj/AI-Software-Factory"
+        },
+        "issueNumber": "={{ $(\"Plan Answer\").all().find(item => item.json.id === $json.id).json.number }}",
+        "editFields": {
+          "labels": "={{ $(\"Plan Answer\").all().find(item => item.json.id === $json.id).json.labels.map(label => ({ label })) }}"
+        }
+      },
+      "type": "n8n-nodes-base.github",
+      "typeVersion": 1.1,
+      "position": [
+        1576,
+        448
+      ],
+      "id": "84328639-4af4-4d14-92d0-03ababfa1112",
+      "name": "Approve Answered Task",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      },
+      "retryOnFail": true
     }
   ],
   "pinData": {},
@@ -657,7 +895,85 @@
             "index": 0
           },
           {
+            "node": "Read Question Dispatches",
+            "type": "main",
+            "index": 0
+          },
+          {
             "node": "Release Task Lock",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Question Dispatches": {
+      "main": [
+        [
+          {
+            "node": "Get Waiting Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Waiting Tasks": {
+      "main": [
+        [
+          {
+            "node": "Get Waiting Timeline",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Waiting Timeline": {
+      "main": [
+        [
+          {
+            "node": "Plan Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan Answer": {
+      "main": [
+        [
+          {
+            "node": "Answer Already Recorded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer Already Recorded": {
+      "main": [
+        [
+          {
+            "node": "Approve Answered Task",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Answer": {
+      "main": [
+        [
+          {
+            "node": "Approve Answered Task",
             "type": "main",
             "index": 0
           }

@@ -165,7 +165,8 @@
           "id": "qxVYfGPdDgOpeae0",
           "name": "GitHub account"
         }
-      }
+      },
+      "executeOnce": true
     },
     {
       "parameters": {
@@ -277,7 +278,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const owner = 'Isabellabmj';\nconst issues = new Map();\n\nfor (const [index, response] of $input.all().entries()) {\n  const issue = $('Restore Approved Tasks').itemMatching(index).json;\n  if (issue.pull_request || issue.user?.login !== owner) continue;\n  if (!Array.isArray(response.json.body)) throw new Error('Invalid issue timeline');\n  if (!issues.has(issue.number)) issues.set(issue.number, []);\n  issues.get(issue.number).push(...response.json.body);\n}\n\nfor (const [number, events] of [...issues].sort(([a], [b]) => a - b)) {\n  const approvalIndex = events.findLastIndex(event =>\n    (event.event === 'labeled' || event.event === 'unlabeled') && event.label?.name === 'Approved'\n  );\n  const approval = events[approvalIndex];\n  if (approval?.event !== 'labeled' || approval.actor?.login !== owner) continue;\n\n  const specification = events.slice(0, approvalIndex).findLast(event =>\n    event.event === 'commented' && event.user?.login === owner &&\n    /^\\[AI-REFINEMENT\\](?:\\r?\\n|$)/.test(event.body ?? '')\n  );\n  // An edit after approval means the current text has not been approved.\n  if (Date.parse(specification?.updated_at) > Date.parse(approval.created_at)) continue;\n  return [{ json: { issue_number: number, branch: 'issue-' + number, specification: specification?.body ?? '' } }];\n}\nreturn [];"
+        "jsCode": "const owner = 'Isabellabmj';\nconst issues = new Map();\nconst statuses = ['Ideas', 'Refining', 'Ready for approval', 'Approved', 'Building', 'Your QA', 'Waiting for you', 'Stuck', 'Done'];\nconst dispatches = new Map();\nconst recordedAnswers = new Map();\nfor (const { json: row } of $('Read Dispatch History').all()) {\n  if (row.status === 'Question' && row.result_processed === true && row.resume_answer) {\n    const answer = JSON.parse(row.resume_answer);\n    recordedAnswers.set(answer.waiting_id, { row, answer });\n  }\n  if (Number.isSafeInteger(row.id) && row.id > (dispatches.get(row.issue_number)?.id ?? 0)) {\n    dispatches.set(row.issue_number, row);\n  }\n}\n\nfor (const [index, response] of $input.all().entries()) {\n  const issue = $('Restore Approved Tasks').itemMatching(index).json;\n  if (issue.pull_request || issue.user?.login !== owner) continue;\n  if (!Array.isArray(response.json.body)) throw new Error('Invalid issue timeline');\n  if (!issues.has(issue.number)) issues.set(issue.number, []);\n  issues.get(issue.number).push(...response.json.body);\n}\n\nfor (const [number, events] of [...issues].sort(([a], [b]) => a - b)) {\n  const approvalIndex = events.findLastIndex(event =>\n    (event.event === 'labeled' || event.event === 'unlabeled') && event.label?.name === 'Approved'\n  );\n  const approval = events[approvalIndex];\n  if (approval?.event !== 'labeled' || approval.actor?.login !== owner) continue;\n\n  const changes = events.slice(0, approvalIndex).filter(event =>\n    (event.event === 'labeled' || event.event === 'unlabeled') && statuses.includes(event.label?.name));\n  // GitHub may emit the Waiting removal before or after the Approved addition.\n  if (changes.at(-1)?.event === 'unlabeled' && changes.at(-1).label.name === 'Waiting for you' &&\n      changes.at(-1).created_at === approval.created_at) {\n    changes.pop();\n  }\n  const waiting = changes.at(-1);\n  if (waiting?.event === 'labeled' && waiting.label.name === 'Waiting for you') {\n    const recorded = recordedAnswers.get(waiting.id);\n    if (recorded?.row.issue_number === number) {\n      // A newer dispatch already consumed this approval.\n      if (dispatches.get(number).id !== recorded.row.id) continue;\n      return [{ json: { issue_number: number, branch: 'issue-' + number,\n        specification: recorded.answer.specification } }];\n    }\n  }\n\n  const specification = events.slice(0, approvalIndex).findLast(event =>\n    event.event === 'commented' && event.user?.login === owner &&\n    /^\\[AI-REFINEMENT\\](?:\\r?\\n|$)/.test(event.body ?? '')\n  );\n  // An edit after approval means the current text has not been approved.\n  if (Date.parse(specification?.updated_at) > Date.parse(approval.created_at)) continue;\n  return [{ json: { issue_number: number, branch: 'issue-' + number, specification: specification?.body ?? '' } }];\n}\nreturn [];"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -1178,6 +1179,27 @@
       ],
       "id": "8d27e46e-e962-447b-8d2d-4e933de753ae",
       "name": "Finish Rejection"
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "factory_runner_tasks",
+          "mode": "name"
+        },
+        "returnAll": true
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        -336,
+        400
+      ],
+      "id": "3e72d2f5-ee0a-44da-958f-809aed0b9e23",
+      "name": "Read Dispatch History",
+      "alwaysOutputData": true
     }
   ],
   "pinData": {},
@@ -1297,7 +1319,7 @@
         ],
         [
           {
-            "node": "Get Approved Tasks",
+            "node": "Read Dispatch History",
             "type": "main",
             "index": 0
           }
@@ -1535,6 +1557,17 @@
         [
           {
             "node": "Get Approval Timeline",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Dispatch History": {
+      "main": [
+        [
+          {
+            "node": "Get Approved Tasks",
             "type": "main",
             "index": 0
           }
