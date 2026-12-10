@@ -389,6 +389,10 @@ class LocalGit(unittest.TestCase):
                 return self.test_exit, b"Ran 1 test in 0.001s\n"
             return 0, b""
         self.assertEqual(env["GIT_ALLOW_PROTOCOL"], "https")
+        if name in ("Git clone", "Git push"):
+            self.assertEqual(env["GIT_CONFIG_VALUE_0"], "Authorization: Basic eC1hY2Nlc3MtdG9rZW46ZmFrZS10b2tlbg==")
+        else:
+            self.assertNotIn("GIT_CONFIG_VALUE_0", env)
         if name == "Git clone":
             # Simulate transport while keeping real index, diff, and checkout operations.
             self.assertEqual(args[-2], REPOSITORY)

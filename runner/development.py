@@ -135,16 +135,17 @@ class Development:
         base_env = windows_environment()
         git_env = dict(base_env, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
                        GIT_ALLOW_PROTOCOL="https",
-                       GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="Never",
-                       GIT_CONFIG_COUNT="1",
-                       GIT_CONFIG_KEY_0=f"http.{REPOSITORY}.extraHeader",
-                       GIT_CONFIG_VALUE_0=self.git_authorization())
+                       GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="Never")
+        git_remote_env = dict(git_env, GIT_CONFIG_COUNT="1",
+                              GIT_CONFIG_KEY_0=f"http.{REPOSITORY}.extraHeader",
+                              GIT_CONFIG_VALUE_0=self.git_authorization())
 
         def git(label, *args, cwd=directory, allowed=(0,)):
             return self.commands.run(
                 [self.config.git_exe, "-c", f"core.hooksPath={hooks}", "-c", "core.autocrlf=false",
                  "-c", "core.fsmonitor=false", "-c", "http.followRedirects=false", *args],
-                cwd=cwd, env=git_env, scratch=directory, name=f"Git {label}", allowed=allowed,
+                cwd=cwd, env=git_remote_env if label in ("clone", "push") else git_env,
+                scratch=directory, name=f"Git {label}", allowed=allowed,
             )
 
         git("clone", "clone", "--no-local", "--no-checkout", "--no-tags", "--", REPOSITORY, checkout)

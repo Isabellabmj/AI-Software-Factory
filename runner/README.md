@@ -38,19 +38,21 @@ docker --context desktop-linux network create --internal factory-model
 docker --context desktop-linux volume create factory-model-socket
 ```
 
-Deploy your model server on `factory-model` with the network alias `responses-model` and a listener on port 8000, or adjust the fixed destination below. For the opt-in isolation test, also expose `/v1/models` on that listener. The model server must support the OpenAI Responses API at `/v1/responses`, including streaming, function calls and structured output compatible with Codex. Preload model weights and disable server-side network tools. Dedicate the listener to inference and keep its administration interfaces and credentials separate.
+Deploy your model server on `factory-model` with the network alias `responses-model` and a listener on port 8000, or adjust the relay destination below. Attach the model only to this internal network and preload its weights. The model must support OpenAI-compatible `POST /v1/responses` with streaming, function calls and structured output. For the opt-in isolation test, expose `GET /v1/models` and return HTTP 200 on that listener. Disable server-side network tools and keep administration interfaces and credentials separate.
 
 Start the model socket relay after the model. The relay shares the private model network and writes a single Unix socket to the dedicated Docker volume.
 
 ```powershell
 docker --context desktop-linux run -d --name factory-model-relay --pull=never `
   --network factory-model --cap-drop=ALL --security-opt=no-new-privileges `
-  --user 0:0 --read-only --entrypoint /usr/bin/socat `
+  --user 0:0 --read-only --entrypoint node `
   --mount type=volume,source=factory-model-socket,target=/model,volume-nocopy `
-  factory-agent:local UNIX-LISTEN:/model/responses.sock,unlink-early,mode=0666,fork TCP4:responses-model:8000
+  factory-agent:local /usr/local/lib/factory/model-relay.cjs /model/responses.sock responses-model 8000
 ```
 
-Use a dedicated volume that contains only the socket. Restrict Docker engine access to trusted operators. Keep the model relay and the image under operator control. The agent uses `--network=none` and connects to the socket through a loopback listener. It receives the socket volume read-only and has no bind mounts, host environment, Docker engine socket, or published ports. The Runner supplies only the tracked snapshot, the specification and the result schema. The agent runs as an unprivileged Linux user with all capabilities dropped. Codex uses the container as its sandbox boundary. The Runner passes the GitHub token only to its controlled Git commands.
+The relay accepts only the two exact HTTP methods and paths above and connects to the fixed model destination. It streams model responses and excludes client-supplied headers from upstream requests. Requests to `POST /v1/responses` require a content length of up to 16 MiB. Build the new image and replace any existing relay using the command above before running tasks. If a stopped relay left a stale socket, create a fresh dedicated volume and use its name in both the relay mount and `RUNNER_MODEL_VOLUME`.
+
+Use a dedicated volume that contains only the socket. Restrict Docker engine access to trusted operators. Keep the model relay and the image under operator control. The agent uses `--network=none` and connects to the socket through a loopback listener. It receives the socket volume read-only and has no bind mounts, host environment, Docker engine socket, or published ports. The Runner supplies only the tracked snapshot, the specification and the result schema. The agent runs as an unprivileged Linux user with all capabilities dropped. Codex uses the container as its sandbox boundary. The Runner passes the GitHub token only to its controlled clone and push commands.
 
 ## HTTP contract
 
@@ -85,7 +87,7 @@ From the repository root:
 & runner/.venv/Scripts/python.exe -m unittest discover -s runner/tests -v
 ```
 
-The tests use temporary SQLite databases, a local Git fixture, simulated Docker commands and real Windows process fixtures. For live isolation verification, run the opt-in Docker test with Docker Desktop, the prepared image and the model relay active. Use the same image, volume and model settings as the Runner.
+The tests use temporary SQLite databases, a local Git fixture, simulated Docker commands and real Windows process fixtures. Run the model relay tests locally with `node --test runner/tests/model-relay.test.cjs`. For live isolation verification, run the opt-in Docker test with Docker Desktop, the prepared image and the model relay active. Use the same image, volume and model settings as the Runner. The test probes the agent and validation containers and runs Codex on a temporary chess snapshot. The Runner's independent Node.js validation checks the edited game and the requested behavior. This verification uses no GitHub credentials and performs no publishing.
 
 ```powershell
 $env:RUNNER_TEST_DOCKER = "1"

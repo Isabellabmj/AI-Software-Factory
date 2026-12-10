@@ -11,6 +11,7 @@ RUN /opt/factory/bin/pip install --no-cache-dir -r /tmp/factory-requirements.txt
     && install -d -o 10001 -g 10001 /workspace /result \
     && rm /tmp/factory-requirements.txt
 COPY --chmod=755 runner/docker/factory-import runner/docker/factory-codex /usr/local/bin/
+COPY runner/docker/model-relay.cjs /usr/local/lib/factory/model-relay.cjs
 RUN sed -i 's/\r$//' /usr/local/bin/factory-import /usr/local/bin/factory-codex
 ENV HOME=/home/factory CODEX_HOME=/home/factory/.codex PATH=/opt/factory/bin:$PATH
 USER 10001:10001
