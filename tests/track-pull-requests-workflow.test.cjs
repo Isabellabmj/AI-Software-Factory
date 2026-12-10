@@ -85,6 +85,13 @@ test('moves a Building issue to Your QA and preserves its other labels', () => {
   assert.equal(plan(activity, ['Approved']).decision, 'issue_not_building');
 });
 
+test('waits for the Flagged label before handling a flagged PR opening', () => {
+  const body = '<!-- factory-runner-validation: ' + 'a'.repeat(32) + ' flagged -->';
+  assert.deepEqual(select([{ ...pull(1), body, labels: [] }]), []);
+  assert.equal(select([{ ...pull(1), body, labels: [{ name: 'Flagged' }] }])[0].json.activity, 'opened');
+  assert.equal(select([{ ...pull(1, 'issue-42', 'closed'), body }])[0].json.activity, 'closed_without_merge');
+});
+
 test('moves an already closed issue to Done when its PR merges into main', () => {
   const [{ json: activity }] = select([pull(1, 'issue-42', 'closed', '2026-12-01T10:00:00Z')]);
   const update = plan(activity, ['Your QA', 'enhancement'], { state: 'closed' });

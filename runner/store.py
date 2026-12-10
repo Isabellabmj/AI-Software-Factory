@@ -127,6 +127,7 @@ class Store:
             "status": row["phase"], "summary": result.get("summary"),
             "questions": result.get("questions", []), "errors": result.get("errors", []),
             "acknowledged": bool(row["acknowledged"]),
+            **({"validation": result["validation"]} if "validation" in result else {}),
         }
 
 

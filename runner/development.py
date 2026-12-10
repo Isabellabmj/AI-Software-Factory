@@ -7,13 +7,39 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import sys
 import tempfile
 
 from .processes import CommandError, managed_resources, windows_environment
+from .store import stuck
 
 
 REPOSITORY = "https://github.com/Isabellabmj/AI-Software-Factory.git"
 AGENT_TIMEOUT = 30 * 60
+TEST_TIMEOUT = 5 * 60
+
+
+def test_kind(path):
+    parts = path.casefold().split("/")
+    name = parts[-1]
+    stem, _, extension = name.rpartition(".")
+    in_tests = any(part in {"test", "tests", "__tests__"} for part in parts[:-1])
+    named_test = (stem == "test" or stem.startswith(("test-", "test_")) or
+                  stem.endswith((".test", ".spec", "-test", "_test")))
+    if in_tests or named_test:
+        return extension
+    return ""
+
+
+def staged_changes(output):
+    fields = output.decode("utf-8").split("\0")[:-1]
+    return list(zip(fields[::2], fields[1::2]))
+
+
+def needs_review(changes):
+    return any(path.casefold().startswith(".github/") or
+               (status != "A" and test_kind(path))
+               for status, path in changes)
 RESULT_SCHEMA = {
     "type": "object",
     "properties": {
@@ -130,10 +156,12 @@ class Development:
             f"refs/remotes/origin/{source}", cwd=checkout)
 
         _, indexed = git("list files", "ls-files", "--stage", "-z", cwd=checkout)
+        baseline_paths = set()
         for record in indexed.decode("utf-8").split("\0"):
             if not record:
                 continue
             metadata, relative = record.split("\t", 1)
+            baseline_paths.add(relative)
             if metadata.split()[0] not in ("100644", "100755"):
                 raise CommandError("Git links and submodules are unsupported by the Runner")
             source_file = checkout / relative
@@ -173,14 +201,75 @@ class Development:
         validate_tree(work)
         tree = (f"--git-dir={checkout / '.git'}", f"--work-tree={work}")
         git("stage", *tree, "add", "--all", cwd=work)
-        changed, _ = git("diff", *tree, "diff", "--cached", "--quiet", cwd=work, allowed=(0, 1))
-        if changed:
+        diff_args = ("diff", "--cached", "--name-status", "--no-renames", "-z")
+        _, diff = git("diff", *tree, *diff_args, cwd=work)
+        changes = staged_changes(diff)
+        if not changes:
+            return stuck("Runner found no changes to publish.")
+
+        _, merge_base = git("merge base", "merge-base", "HEAD", "refs/remotes/origin/main", cwd=checkout)
+        _, branch_diff = git("branch diff", *tree, *diff_args, merge_base.decode("ascii").strip(), cwd=work)
+        flagged = needs_review(changes) or needs_review(staged_changes(branch_diff))
+        _, staged = git("list staged files", *tree, "ls-files", "-z", cwd=work)
+        paths = baseline_paths.union(staged.decode("utf-8").split("\0")[:-1])
+
+        snapshot = directory / "validation"
+        snapshot.mkdir()
+        git("export staged files", *tree, "checkout-index", "--all", f"--prefix={snapshot.as_posix()}/", cwd=work)
+        tests, failures = self.run_tests(snapshot, directory, paths, agent_env)
+        validation = {"changed_files": len(changes), "tests": tests, "flagged": flagged}
+        if failures:
+            result = dict(stuck(failures[0]), errors=failures)
+        else:
             git("commit", *tree, "-c", f"user.name={self.config.git_name}",
                 "-c", f"user.email={self.config.git_email}", "commit",
                 "-m", f"Implement {branch}", cwd=work)
             git("push", "push", "--porcelain", REPOSITORY,
                 f"HEAD:refs/heads/{branch}", cwd=checkout)
+        result["validation"] = validation
         return result
+
+    def run_tests(self, snapshot, directory, paths, env):
+        suites = []
+        if any(test_kind(path) in {"js", "cjs", "mjs"} for path in paths):
+            path = next((value for key, value in env.items() if key.upper() == "PATH"), os.defpath)
+            node = shutil.which("node.exe", path=path)
+            suites.append(("Node.js", node, ["--test", "--test-reporter=tap"]))
+        for folder in ("runner/tests", "products/calculator"):
+            if any(path.startswith(folder + "/") and path.rsplit("/", 1)[-1].startswith("test")
+                   and path.endswith(".py") for path in paths):
+                suites.append((f"Python ({folder})", sys.executable,
+                               ["-B", "-m", "unittest", "discover", "-s", folder, "-v"]))
+
+        reports, failures = [], []
+        test_home = directory / "test-codex-home"
+        test_home.mkdir()
+        test_temp = directory / "test-temp"
+        test_temp.mkdir()
+        test_env = dict(env, CODEX_HOME=str(test_home), TMP=str(test_temp), TEMP=str(test_temp))
+        for name, executable, args in suites:
+            try:
+                if not executable:
+                    raise CommandError(f"{name} runtime is unavailable")
+                code, output = self.commands.run(
+                    [self.config.codex_exe, "sandbox", "-c", 'sandbox_mode="workspace-write"',
+                     "-c", f'windows.sandbox="{self.config.sandbox}"',
+                     "-c", "sandbox_workspace_write.network_access=false", "--", executable, *args],
+                    cwd=snapshot, env=test_env, scratch=directory, name=f"{name} tests",
+                    timeout=TEST_TIMEOUT, allowed=range(256), merge_stderr=True,
+                )
+                outcome = "passed" if code == 0 else "failed"
+                report = f"{name}: {outcome} (exit {code})"
+                count = re.findall(rb"(?m)^(?:# tests (\d+)|Ran (\d+) tests? in )", output)
+                if count:
+                    report += f", {int(count[-1][0] or count[-1][1])} tests"
+                if code:
+                    failures.append(report)
+            except CommandError as error:
+                report = str(error)
+                failures.append(report)
+            reports.append(report)
+        return reports, failures
 
     def git_authorization(self):
         token = base64.b64encode(f"x-access-token:{self.config.git_token}".encode()).decode("ascii")

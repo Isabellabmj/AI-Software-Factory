@@ -19,6 +19,8 @@ Workflowet kører hvert minut under den fælles [Task Lock](task-lock.md). Det l
 4. Vælg GitHub-credentialen for `Isabellabmj` i GitHub HTTP-noderne. Adgangen skal omfatte Issues (læs og skriv), Pull requests (læs og skriv) og Contents (læs) for `Isabellabmj/AI-Software-Factory`. Resultatkommentarer genkendes på både afsender og Run ID-markør.
 5. Kontrollér statuslabels `Building`, `Your QA`, `Waiting for you` og `Stuck`. Importen er inaktiv. Aktivér workflowet, når Human QA er klar til at behandle eksisterende resultater.
 
+Collect Results skriver Runnerens testresultater og antal ændrede filer i pull requestens beskrivelse. Når Runneren markerer ændringer af eksisterende testfiler eller filer under `.github/`, tilføjer workflowet en advarsel og sikrer labelen `Flagged` på pull requesten før overgangen til `Your QA`. GitHub-credentialen skal kunne oprette og tilføje labels samt redigere pull requests.
+
 ## Genoptagelse og historik
 
 - Workflowet søger efter en åben PR for det præcise branchpar i repositoryet eller en PR markeret med samme Run ID. Det søger også gennem issuets tidslinje efter en resultatkommentar med samme Run ID. Dermed kan næste kørsel genbruge en allerede gennemført handling efter en afbrydelse.
