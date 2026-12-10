@@ -7,6 +7,7 @@ import logging
 import os
 from pathlib import Path
 import shutil
+import re
 from threading import Event, Thread
 
 from waitress import serve
@@ -21,9 +22,10 @@ from .store import Store, stuck
 class Config:
     state_dir: Path
     git_exe: Path
-    codex_exe: Path
-    codex_home: Path
-    sandbox: str
+    docker_exe: Path
+    agent_image: str
+    model_volume: str
+    model_name: str
     api_key: str
     git_token: str
     git_name: str
@@ -35,15 +37,21 @@ class Config:
                      Path(os.environ["LOCALAPPDATA"]) / "AI-Software-Factory-Runner").resolve()
         if state.is_relative_to(Path(__file__).resolve().parents[1]):
             raise ValueError("RUNNER_STATE_DIR must be outside the source repository")
-        sandbox = os.environ.get("RUNNER_WINDOWS_SANDBOX", "mxc")
-        if sandbox not in ("mxc", "elevated"):
-            raise ValueError("RUNNER_WINDOWS_SANDBOX must be mxc or elevated")
+        image = os.environ.get("RUNNER_AGENT_IMAGE", "factory-agent:local")
+        if not re.fullmatch(r"[a-z0-9][a-z0-9./:_@-]*", image):
+            raise ValueError("RUNNER_AGENT_IMAGE must be a Docker image reference")
+        volume = os.environ.get("RUNNER_MODEL_VOLUME", "factory-model-socket")
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]+", volume):
+            raise ValueError("RUNNER_MODEL_VOLUME must be a Docker volume name")
+        model = required("RUNNER_MODEL_NAME")
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_./:-]*", model):
+            raise ValueError("RUNNER_MODEL_NAME must be a model ID")
         api_key = required("RUNNER_API_KEY")
         if len(api_key) < 32 or not api_key.isascii():
             raise ValueError("RUNNER_API_KEY needs at least 32 ASCII characters")
         return cls(
-            state, executable("RUNNER_GIT_EXE", "git.exe"), executable("RUNNER_CODEX_EXE", "codex.exe"),
-            Path(os.environ.get("RUNNER_CODEX_HOME") or Path.home() / ".codex").resolve(), sandbox,
+            state, executable("RUNNER_GIT_EXE", "git.exe"), executable("RUNNER_DOCKER_EXE", "docker.exe"),
+            image, volume, model,
             api_key, required("RUNNER_GIT_TOKEN"), required("RUNNER_GIT_NAME"), required("RUNNER_GIT_EMAIL"),
         )
 

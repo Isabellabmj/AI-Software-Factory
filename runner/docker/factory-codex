@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+test "$(find /model -mindepth 1 -maxdepth 1 -printf '%f\n')" = responses.sock
+test -S /model/responses.sock
+socat TCP4-LISTEN:8766,bind=127.0.0.1,reuseaddr,fork UNIX-CONNECT:/model/responses.sock &
+exec codex --ask-for-approval never exec --sandbox danger-full-access \
+    --ignore-user-config --ephemeral --skip-git-repo-check \
+    -c web_search='"disabled"' \
+    -c model_provider='"factory"' \
+    -c model_providers.factory.name='"Factory model"' \
+    -c model_providers.factory.base_url='"http://127.0.0.1:8766/v1"' \
+    -c model_providers.factory.wire_api='"responses"' \
+    --model "$1" --output-schema /result/schema.json --output-last-message /result/result.json -

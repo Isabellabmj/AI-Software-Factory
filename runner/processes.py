@@ -40,6 +40,26 @@ def reap_process(process):
     process.wait(timeout=10)
 
 
+@contextmanager
+def command_file(scratch):
+    with managed_resources() as resources:
+        file = tempfile.TemporaryFile(dir=scratch)
+        path = Path(file.name)
+
+        def wait_until_removed():
+            # Windows removes the directory entry after the last inherited
+            # handle closes, which can happen after the Job Object is empty.
+            deadline = time.monotonic() + 10
+            while path.name in os.listdir(path.parent):
+                if time.monotonic() >= deadline:
+                    raise CommandError("Windows did not remove a temporary command file")
+                time.sleep(0.02)
+
+        resources.callback(wait_until_removed)
+        resources.enter_context(file)
+        yield file
+
+
 class BasicLimits(ctypes.Structure):
     _fields_ = [
         ("process_time", ctypes.c_longlong), ("job_time", ctypes.c_longlong),
@@ -148,16 +168,14 @@ class CommandRunner:
         self.stop = stop
 
     def run(self, args, *, cwd, env, scratch, name, timeout=120, data=b"", allowed=(0,),
-            capture=True, merge_stderr=False):
+            capture=True, merge_stderr=False, output_limit=None, during_shutdown=False):
         gate = Path(__file__).with_name("process_gate.py").resolve()
         try:
-            if self.stop is not None and self.stop.is_set():
+            if not during_shutdown and self.stop is not None and self.stop.is_set():
                 raise CommandError("Runner stopped before the command could start")
             with managed_resources() as resources:
-                # Windows deletes these files after the last handle closes, even
-                # if a terminated descendant is still closing inherited handles.
-                command_input = resources.enter_context(tempfile.TemporaryFile(dir=scratch))
-                output = resources.enter_context(tempfile.TemporaryFile(dir=scratch)) if capture else subprocess.DEVNULL
+                command_input = resources.enter_context(command_file(scratch))
+                output = resources.enter_context(command_file(scratch)) if capture else subprocess.DEVNULL
                 job = resources.enter_context(WindowsJob(self.job_name))
                 command_input.write(data)
                 command_input.flush()
@@ -175,8 +193,10 @@ class CommandRunner:
                     process.stdin.close()
                     deadline = time.monotonic() + timeout
                     while process.poll() is None:
-                        if self.stop is not None and self.stop.is_set():
+                        if not during_shutdown and self.stop is not None and self.stop.is_set():
                             raise CommandError(f"{name} interrupted by Runner shutdown")
+                        if output_limit is not None and os.fstat(output.fileno()).st_size > output_limit:
+                            raise CommandError(f"{name} exceeded its output limit")
                         remaining = deadline - time.monotonic()
                         if remaining <= 0:
                             raise subprocess.TimeoutExpired(name, timeout)
@@ -184,6 +204,8 @@ class CommandRunner:
                 if process.returncode not in allowed:
                     raise CommandError(f"{name} exited with code {process.returncode}")
                 if capture:
+                    if output_limit is not None and os.fstat(output.fileno()).st_size > output_limit:
+                        raise CommandError(f"{name} exceeded its output limit")
                     output.seek(0)
                     if merge_stderr:
                         output.seek(max(0, output.seek(0, os.SEEK_END) - 65536))

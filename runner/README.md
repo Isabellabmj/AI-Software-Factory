@@ -4,7 +4,7 @@ The Runner accepts an approved specification over HTTP, runs Codex in a sandboxe
 
 ## Install on Windows
 
-From the repository root, with Python 3.12 or newer, Git for Windows, and an authenticated native Codex CLI installed:
+From the repository root, with Python 3.12 or newer, Git for Windows, and Docker Desktop running Linux containers. Build the trusted image and set up the model socket as described below before starting the Runner.
 
 ```powershell
 python -m venv runner/.venv
@@ -19,13 +19,40 @@ Set these settings in the Runner process environment before the last command. Su
 | `RUNNER_API_KEY` | Required random API key, at least 32 ASCII characters. |
 | `RUNNER_GIT_TOKEN` | Required GitHub token restricted to the factory repository with Contents read/write. |
 | `RUNNER_GIT_NAME`, `RUNNER_GIT_EMAIL` | Required Git commit identity. |
-| `RUNNER_CODEX_EXE`, `RUNNER_GIT_EXE` | Absolute paths to native Windows executables. Defaults to `codex.exe` and `git.exe` on PATH. Use the actual Codex executable, since npm's `.cmd` shim requires a shell. |
-| `RUNNER_CODEX_HOME` | Codex authentication directory. Defaults to the current Windows user's `.codex`. Log in to Codex for that Windows account and directory before starting the Runner. |
-| `RUNNER_WINDOWS_SANDBOX` | `mxc` by default. Use `elevated` only if that sandbox has already been provisioned on the host. |
+| `RUNNER_GIT_EXE`, `RUNNER_DOCKER_EXE` | Optional absolute paths to native Windows executables. Defaults to `git.exe` and `docker.exe` on PATH. The Runner connects to the Docker Desktop Linux engine. |
+| `RUNNER_AGENT_IMAGE` | Trusted, locally built image. Defaults to `factory-agent:local`. |
+| `RUNNER_MODEL_VOLUME` | Dedicated Docker local volume containing the model socket. Defaults to `factory-model-socket`. |
+| `RUNNER_MODEL_NAME` | Required model ID served by the Responses endpoint. |
 | `RUNNER_STATE_DIR` | Local persistent directory outside the source checkout. Default is `%LOCALAPPDATA%\AI-Software-Factory-Runner`. Use the same directory every time. |
 | `RUNNER_BIND`, `RUNNER_PORT` | Default `127.0.0.1:8765`. For Docker Desktop, use a Windows address reachable by the container via `http://host.docker.internal:8765`. If binding to `0.0.0.0`, restrict the port with Windows Firewall to trusted clients. |
 
-Use a dedicated Windows account with no unrelated repository or personal credentials if possible. Keep the state directory local, writable only by trusted users, and outside Codex's writable workspace. Limit network access to the Runner because plain HTTP does not encrypt the API key. Keep GitHub protection for `main` enabled. Codex requires a working Windows sandbox and compatible CLI. The CLI options were inspected with version 0.174.0. [Windows sandbox setup and compatibility](https://learn.chatgpt.com/docs/windows/windows-sandbox)
+Use a dedicated Windows account with no unrelated repository or personal credentials if possible. Keep the state directory local, writable only by trusted users, and outside Codex's writable workspace. Limit network access to the Runner because plain HTTP does not encrypt the API key. Keep GitHub protection for `main` enabled.
+
+## Docker image and model socket
+
+Build from a trusted checkout. The build downloads runtime dependencies. The Runner uses the resulting local image with pulls disabled during tasks.
+
+```powershell
+docker --context desktop-linux build -f runner/Dockerfile -t factory-agent:local .
+docker --context desktop-linux network create --internal --opt com.docker.network.bridge.gateway_mode_ipv4=isolated factory-model
+docker --context desktop-linux volume create factory-model-socket
+```
+
+Deploy your model server on `factory-model` with the network alias `responses-model` and a listener on port 8000, or adjust the relay destination below. Use a Docker Desktop engine that supports isolated bridge gateway mode. That mode prevents the model network from having a host-side bridge address. Attach the model and relay only to this network, publish no ports, and preload the weights. If an earlier `factory-model` network exists, recreate it with these options during maintenance. The existing local model is the approved fallback for ChatGPT login and requires no metered API or agent credentials. The model must support OpenAI-compatible `POST /v1/responses` with streaming, function calls and structured output. For the opt-in isolation test, expose `GET /v1/models` and return HTTP 200 on that listener. Disable server-side network tools and keep administration interfaces and credentials separate.
+
+Start the model socket relay after the model. The relay shares the private model network and writes a single Unix socket to the dedicated Docker volume.
+
+```powershell
+docker --context desktop-linux run -d --name factory-model-relay --pull=never `
+  --network factory-model --cap-drop=ALL --security-opt=no-new-privileges `
+  --user 0:0 --read-only --entrypoint node `
+  --mount type=volume,source=factory-model-socket,target=/model,volume-nocopy `
+  factory-agent:local /usr/local/lib/factory/model-relay.cjs /model/responses.sock responses-model 8000
+```
+
+The relay accepts only the two exact HTTP methods and paths above and connects to the fixed model destination. It streams model responses and excludes client-supplied headers from upstream requests. Inference requires a JSON object with a content length of up to 16 MiB. Tool declarations are restricted to client-side function and custom tools. Codex web search is disabled. Build the new image and replace any existing relay using the command above before running tasks. If a stopped relay left a stale socket, create a fresh dedicated volume and use its name in both the relay mount and `RUNNER_MODEL_VOLUME`.
+
+Use a dedicated volume that contains only the socket. Restrict Docker engine access to trusted operators. Keep the model relay and the image under operator control. The agent uses `--network=none` and connects to the socket through a loopback listener. It receives the socket volume read-only and has no bind mounts, host environment, Docker engine socket, or published ports. The Runner supplies only the tracked snapshot, the specification and the result schema. The agent runs as an unprivileged Linux user with all capabilities dropped. Codex uses the container as its sandbox boundary. The Runner passes the GitHub token only to its controlled clone and push commands.
 
 ## HTTP contract
 
@@ -39,7 +66,7 @@ Send `X-API-Key` on all requests. The body of `POST /tasks` must be JSON with th
 - If another task is queued or running, new work returns `409`. Repeat the same request later. The same issue can be submitted with a different specification after `Question` or `Stuck`. When the latest run is `Done`, an ordinary submission with a new specification returns `409`.
 - After a manual approval from `Stuck` or `Your QA`, Start Task may include `restart_from`, the latest run ID for the issue. The Runner accepts a `Stuck` run or an acknowledged `Done` or `Question` run for the existing restart path. Start Task requires a processed `Done` result for a `Your QA` reapproval. The first request creates a fresh run even with the same specification. Repeating the same request returns that run. Reusing the predecessor with different input returns `409`.
 - `GET /tasks/<run_id>` returns `run_id`, `issue_id`, `branch`, `status`, `summary`, `questions`, `errors`, and `acknowledged`. Pending statuses are `Queued` and `Running`. Final statuses are `Done`, `Question`, and `Stuck`.
-- Runs that reach test validation also return `validation` with `changed_files`, a count of the staged changes, `tests`, the Runner's test outcomes, and `flagged`, a review indicator used by Collect Results.
+- Runs that reach test validation also return `validation` with `changed_files`, a count of the staged changes, `tests`, the Runner's test outcomes, and `flagged`, a review indicator used by Collect Results. On Python suite failures, the report includes up to five unittest failure or error identifiers when present in the captured output. Tracebacks and arbitrary command output stay out of task results.
 - If an issue closes while a dispatch is still pending, Start Task repeats its persisted request with `recover_only: true`. The same submission identity, including `restart_from` when present, returns the existing run with `200` or an explicit lookup miss with `404`. This mode never queues work. Deploy the updated Runner before activating the updated Start Task workflow so it can resolve these pending dispatches.
 - After consuming a final result, the client can send `POST /tasks/<run_id>/ack`. Acknowledgement is idempotent. The Runner retains results and deduplication records even after acknowledgement.
 
@@ -47,8 +74,8 @@ Send `X-API-Key` on all requests. The body of `POST /tasks` must be JSON with th
 
 - One Runner process owns the state directory. A SQLite transaction and a database constraint enforce at most one queued or running task. A background worker claims accepted tasks. Use one state directory for this repository on this host. Independent Runner installations do not coordinate.
 - The Runner clones the fixed HTTPS repository into a temporary directory, checks out a local `issue-N` branch from the remote branch if it exists or from remote `main` otherwise, and exports tracked files to a separate sandbox workspace. Codex has no Git metadata or Runner Git token. Git links and submodules are unsupported. After an agent reports `Done`, the Runner checks the Git index. An empty diff or unsuccessful test run yields `Stuck`. After validation succeeds, Git commits the staged files and pushes explicitly to `refs/heads/issue-N` without force.
-- The Runner exports staged files to a separate test snapshot and runs fixed commands in the Codex Windows sandbox with network access disabled. The Node.js suite uses `node --test` and requires Node.js 24 on PATH. The Runner uses its own Python interpreter for `unittest discover` in `runner/tests` and `products/calculator` when those suites are present before or after the changes. Each suite has a five-minute timeout. Test reports include exit status and the test count when the framework reports one.
-- Codex runs non-interactively with `workspace-write` and approvals set to `never`. The process gate waits for Windows Job Object assignment before starting each command. A timeout ends the Codex job and its child processes after the 30-minute deadline. Git commands have a separate two-minute timeout per command.
+- The Runner exports staged files to a separate test snapshot. Each fixed Node.js or Python suite runs in a fresh container with no network or model socket. The trusted image supplies Node.js 24 and Python with Runner dependencies. Each suite has a five-minute timeout. Test reports include exit status and the test count when the framework reports one.
+- The Runner stops the agent before reading its result and imports only regular workspace files with Windows-safe paths. The returned workspace archive is limited to 128 MiB and the result JSON to 64 KiB. Agent execution has a 30-minute timeout. Git commands have a separate two-minute timeout per command. Normal completion, errors and graceful shutdown remove task containers. After an abrupt termination, inspect and remove residual `factory-task-*` containers belonging to this Runner after it has stopped.
 - On restart, interrupted or queued work is recorded as `Stuck` and never replayed automatically. If interruption occurred during a push, the branch may already have changed. Check GitHub before submitting a revised specification. A failed runtime command stores a sanitized error rather than raw process output. An abrupt shutdown may leave a temporary task directory under the state directory. Remove remnants only after the Runner and its child processes have stopped.
 - The API key authorizes task submission but cannot establish whether a specification was approved by a human. Give it only to trusted callers. Protect the SQLite file, which includes approved specifications and results. Review published changes before using them.
 
@@ -60,4 +87,11 @@ From the repository root:
 & runner/.venv/Scripts/python.exe -m unittest discover -s runner/tests -v
 ```
 
-The tests use temporary SQLite databases, a local Git fixture, a fake Codex command, and real Windows process fixtures. They do not make AI calls or access GitHub. Live verification with the configured Codex sandbox, GitHub credentials, and Docker Desktop networking is separate.
+The tests use temporary SQLite databases, a local Git fixture, simulated Docker commands and real Windows process fixtures. Run the model relay tests locally with `node --test runner/tests/model-relay.test.cjs`. For live isolation verification, run the opt-in Docker test with Docker Desktop, the prepared image and the model relay active. Use the same image, volume and model settings as the Runner. The test probes the agent and validation containers and runs Codex on a temporary chess snapshot. The Runner's independent Node.js validation checks the edited game and the requested behavior. This verification uses no GitHub credentials and performs no publishing.
+
+```powershell
+$env:RUNNER_TEST_DOCKER = "1"
+& runner/.venv/Scripts/python.exe -m unittest discover -s runner/tests -p test_docker_isolation.py -v
+```
+
+For end-to-end acceptance, submit an approved, small chess change through Start Task on a dedicated issue, such as a browser test for keyboard selection in `products/chess`. Check the final Runner result and confirm that the chess Node.js suite passed before the Runner pushed the change to `issue-N`. Check the diff and open the game locally to exercise the changed behavior. This acceptance run writes to GitHub and needs an authorized Runner token and issue.
