@@ -309,13 +309,13 @@ class LocalGit(unittest.TestCase):
         self.source = self.root / "source"
         self.state = self.root / "state"
         self.state.mkdir()
-        self.git("init", "--bare", "--initial-branch=main", self.remote)
         self.git("init", "--initial-branch=main", self.source)
         (self.source / "hello.txt").write_text("original", encoding="utf-8")
         self.git("-C", self.source, "add", "hello.txt")
         self.git("-C", self.source, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                  "commit", "-m", "Seed fixture")
-        self.git("-C", self.source, "push", self.remote, "main")
+        self.git("init", "--bare", "--initial-branch=main", self.remote)
+        self.copy_ref(self.source / ".git", "HEAD", self.remote, "refs/heads/main")
         (self.source / "hello.txt").write_text("uncommitted local change", encoding="utf-8")
         self.config = SimpleNamespace(state_dir=self.state, git_exe=shutil.which("git"), codex_exe="fake-codex",
                                       git_name="Runner", git_email="runner@example.invalid", git_token="fake-token",
@@ -323,9 +323,23 @@ class LocalGit(unittest.TestCase):
         self.commands = []
         self.agent_result = DONE
         self.add_git_metadata = False
+        self.edit_workspace = lambda work: (work / "hello.txt").write_text("updated", encoding="utf-8")
+        self.test_exit = 0
 
     def git(self, *args):
-        return subprocess.check_output(["git", *map(str, args)], cwd=self.root, stderr=subprocess.PIPE)
+        completed = subprocess.run(["git", *map(str, args)], cwd=self.root, capture_output=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr.decode(errors="replace"))
+        return completed.stdout
+
+    def copy_ref(self, source, source_ref, target, target_ref):
+        head = self.git("--git-dir", source, "rev-parse", source_ref).decode("ascii").strip()
+        objects = source / "objects"
+        for obj in objects.glob("*/*"):
+            destination = target / "objects" / obj.relative_to(objects)
+            if obj.is_file() and not destination.exists():
+                destination.parent.mkdir(exist_ok=True)
+                shutil.copyfile(obj, destination)
+        self.git("--git-dir", target, "update-ref", target_ref, head)
 
     def invoke(self, args, *, cwd, env, name, timeout=120, data=b"", allowed=(0,), capture=True, **_kwargs):
         self.commands.append((name, args))
@@ -351,14 +365,33 @@ class LocalGit(unittest.TestCase):
             self.assertEqual(list(cwd.glob(".git")), [])
             if self.add_git_metadata:
                 (cwd / ".git").mkdir()
-            with (cwd / "hello.txt").open("a", encoding="utf-8") as file:
-                file.write(" updated")
+            self.edit_workspace(cwd)
             Path(args[args.index("--output-last-message") + 1]).write_text(json.dumps(self.agent_result),
                                                                             encoding="utf-8")
             return 0, b""
-        local = [str(self.remote) if value == REPOSITORY else str(value) for value in args]
+        if name == "Python (products/calculator) tests":
+            self.assertEqual(args[-7:], ["-B", "-m", "unittest", "discover", "-s", "products/calculator", "-v"])
+            self.assertNotIn("GIT_CONFIG_VALUE_0", env)
+            self.assertFalse((cwd / ".git").exists())
+            self.assertTrue((cwd / "products/calculator/test_fixture.py").is_file())
+            return self.test_exit, b"Ran 1 test in 0.001s\n"
         self.assertEqual(env["GIT_ALLOW_PROTOCOL"], "https")
-        completed = subprocess.run(local, cwd=cwd, env=dict(env, GIT_ALLOW_PROTOCOL="file"),
+        if name == "Git clone":
+            # Simulate transport while keeping real index, diff, and checkout operations.
+            self.assertEqual(args[-2], REPOSITORY)
+            checkout = args[-1]
+            self.git("init", "--initial-branch=main", checkout)
+            refs = self.git("--git-dir", self.remote, "for-each-ref", "--format=%(refname)",
+                            "refs/heads").decode("ascii").splitlines()
+            for ref in refs:
+                self.copy_ref(self.remote, ref, checkout / ".git",
+                              "refs/remotes/origin/" + ref.removeprefix("refs/heads/"))
+            return 0, b""
+        if name == "Git push":
+            ref = args[-1].removeprefix("HEAD:")
+            self.copy_ref(cwd / ".git", "HEAD", self.remote, ref)
+            return 0, b""
+        completed = subprocess.run(args, cwd=cwd, env=env,
                                    capture_output=True, check=False)
         if completed.returncode not in allowed:
             self.fail(f"{name}: {completed.stderr.decode(errors='replace')}")
@@ -371,9 +404,11 @@ class LocalGit(unittest.TestCase):
 
     def test_creates_then_reuses_only_the_numbered_branch(self):
         base = self.git("--git-dir", self.remote, "rev-parse", "main")
-        self.assertEqual(self.develop(), DONE)
+        expected = dict(DONE, validation={"changed_files": 1, "tests": [], "flagged": False})
+        self.assertEqual(self.develop(), expected)
         first = self.git("--git-dir", self.remote, "rev-parse", "issue-12").strip()
-        self.assertEqual(self.develop(), DONE)
+        self.edit_workspace = lambda work: (work / "hello.txt").write_text("second edit", encoding="utf-8")
+        self.assertEqual(self.develop(), expected)
         parent = self.git("--git-dir", self.remote, "rev-parse", "issue-12^").strip()
         self.assertEqual(parent, first)
         self.assertEqual(self.git("--git-dir", self.remote, "rev-parse", "main"), base)
@@ -384,6 +419,46 @@ class LocalGit(unittest.TestCase):
             self.assertEqual(push[-2:], [REPOSITORY, "HEAD:refs/heads/issue-12"])
             self.assertNotIn("--force", push)
         self.assertTrue(all(name.startswith("Git ") or name == "Codex" for name, _ in self.commands))
+
+    def test_no_changes_returns_stuck_without_publishing(self):
+        self.edit_workspace = lambda work: None
+        result = self.develop()
+        self.assertEqual(result["status"], "Stuck")
+        self.assertIn("no changes", result["errors"][0])
+        self.assertFalse(any(name in ("Git commit", "Git push") for name, _ in self.commands))
+
+    def test_validates_before_publishing_and_flags_existing_test_or_github_changes(self):
+        def add_test(work):
+            test = work / "products/calculator/test_fixture.py"
+            test.parent.mkdir(parents=True)
+            test.write_text("# new test", encoding="utf-8")
+
+        self.edit_workspace = add_test
+        self.test_exit = 1
+        result = self.develop()
+        self.assertEqual(result["status"], "Stuck")
+        self.assertIn("exit 1", result["errors"][0])
+        self.assertFalse(any(name in ("Git commit", "Git push") for name, _ in self.commands))
+
+        self.commands.clear()
+        self.test_exit = 0
+        result = self.develop()
+        self.assertEqual(result["validation"], {"changed_files": 1, "flagged": False,
+                                               "tests": ["Python (products/calculator): passed (exit 0), 1 tests"]})
+        names = [name for name, _ in self.commands]
+        self.assertLess(names.index("Python (products/calculator) tests"), names.index("Git commit"))
+
+        self.edit_workspace = lambda work: (work / "products/calculator/test_fixture.py").write_text(
+            "# changed existing test", encoding="utf-8")
+        self.assertTrue(self.develop()["validation"]["flagged"])
+
+        def add_workflow(work):
+            workflow = work / ".github/workflows/fixture.yml"
+            workflow.parent.mkdir(parents=True)
+            workflow.write_text("# new workflow", encoding="utf-8")
+
+        self.edit_workspace = add_workflow
+        self.assertTrue(self.develop()["validation"]["flagged"])
 
     def test_question_does_not_commit_or_push(self):
         self.agent_result = QUESTION

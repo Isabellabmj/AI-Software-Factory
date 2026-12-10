@@ -213,7 +213,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const task = $(\"For Each Runner Task\").itemMatching(0).json;\nconst { statusCode, body } = $input.first().json;\nconst valid = statusCode === 200 && body?.run_id === task.run_id &&\n  body.issue_id === task.issue_number && body.branch === task.branch &&\n  ['Queued', 'Running', 'Done', 'Question', 'Stuck'].includes(body.status);\nif (!valid) return [{ json: { action: 'retry' } }];\nconst status = body.status;\nif (status === 'Queued' || status === 'Running') {\n  return [{ json: { ...task, status, action: status === task.storedStatus ? 'retry' : 'interim' } }];\n}\nconst textList = values => Array.isArray(values) &&\n  values.every(value => typeof value === 'string' && value.trim());\nif (typeof body.summary !== 'string' || !body.summary.trim() ||\n    !textList(body.questions) || !textList(body.errors) ||\n    (status === 'Question' && !body.questions.length) ||\n    (status === 'Stuck' && !body.errors.length) ||\n    (status === 'Done' && (body.questions.length || body.errors.length))) {\n  return [{ json: { action: 'retry' } }];\n}\nreturn [{ json: { ...task, status, summary: body.summary, questions: body.questions,\n  errors: body.errors, action: 'terminal' } }];"
+        "jsCode": "const task = $(\"For Each Runner Task\").itemMatching(0).json;\nconst { statusCode, body } = $input.first().json;\nconst valid = statusCode === 200 && body?.run_id === task.run_id &&\n  body.issue_id === task.issue_number && body.branch === task.branch &&\n  ['Queued', 'Running', 'Done', 'Question', 'Stuck'].includes(body.status);\nif (!valid) return [{ json: { action: 'retry' } }];\nconst status = body.status;\nif (status === 'Queued' || status === 'Running') {\n  return [{ json: { ...task, status, action: status === task.storedStatus ? 'retry' : 'interim' } }];\n}\nconst textList = values => Array.isArray(values) &&\n  values.every(value => typeof value === 'string' && value.trim());\nif (typeof body.summary !== 'string' || !body.summary.trim() ||\n    !textList(body.questions) || !textList(body.errors) ||\n    (status === 'Question' && !body.questions.length) ||\n    (status === 'Stuck' && !body.errors.length) ||\n    (status === 'Done' && (body.questions.length || body.errors.length))) {\n  return [{ json: { action: 'retry' } }];\n}\nconst validation = body.validation;\nif (validation !== undefined && (!Number.isSafeInteger(validation?.changed_files) ||\n    validation.changed_files < 1 || !textList(validation.tests) || typeof validation.flagged !== 'boolean')) {\n  return [{ json: { action: 'retry' } }];\n}\nreturn [{ json: { ...task, status, validation, summary: body.summary, questions: body.questions,\n  errors: body.errors, action: 'terminal' } }];"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -645,7 +645,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const plan = $(\"Plan Result Handling\").itemMatching(0).json;\nconst pages = $input.all().map(item => item.json.body);\nif (pages.some(page => !Array.isArray(page))) throw new Error('Invalid GitHub pull request listing');\nconst repo = 'isabellabmj/ai-software-factory';\nconst alreadyExists = pages.flat().some(pull =>\n  pull.head?.repo?.full_name?.toLowerCase() === repo &&\n  pull.base?.repo?.full_name?.toLowerCase() === repo &&\n  pull.head.ref === plan.branch && pull.base.ref === 'main' &&\n  (pull.state === 'open' || pull.body?.split(/\\r?\\n/, 1)[0] === plan.marker)\n);\nreturn [{ json: { ...plan, prAction: alreadyExists ? 'reuse' : 'compare' }, pairedItem: { item: 0 } }];"
+        "jsCode": "const plan = $(\"Plan Result Handling\").itemMatching(0).json;\nconst pages = $input.all().map(item => item.json.body);\nif (pages.some(page => !Array.isArray(page))) throw new Error('Invalid GitHub pull request listing');\nconst repo = 'isabellabmj/ai-software-factory';\nconst existingPull = pages.flat().find(pull =>\n  pull.head?.repo?.full_name?.toLowerCase() === repo &&\n  pull.base?.repo?.full_name?.toLowerCase() === repo &&\n  pull.head.ref === plan.branch && pull.base.ref === 'main' &&\n  (pull.state === 'open' || pull.body?.split(/\\r?\\n/, 1)[0] === plan.marker)\n);\nconst { validation } = plan;\nconst validationMarker = '<!-- factory-runner-validation: ' + plan.run_id +\n  (validation?.flagged ? ' flagged' : '') + ' -->';\nlet validationBody = '';\nif (validation) {\n  validationBody = validationMarker + '\\n\\n## Runnerens validering\\n\\n' +\n    '?ndrede filer i k?rslen: ' + validation.changed_files + '\\n\\n' +\n    (validation.tests.length ? validation.tests.map(test => '- ' + test).join('\\n') :\n      'Runneren fandt ingen relevante tests.') +\n    (validation.flagged ? '\\n\\n**Advarsel:** ?ndringer ber?rer eksisterende testfiler eller filer i `.github/`.' : '');\n}\nconst prBody = plan.marker + '\\n\\n' + (validationBody ? validationBody + '\\n\\n' : '') + plan.summary;\nconst priorBody = existingPull?.body ?? '';\nconst appendValidation = Boolean(existingPull && validationBody && !priorBody.split(/\\r?\\n/).includes(validationMarker));\nreturn [{ json: { ...plan, existingPull, prBody, appendValidation,\n  updatedBody: priorBody + '\\n\\n' + validationBody,\n  prAction: existingPull ? 'reuse' : 'compare' }, pairedItem: { item: 0 } }];"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -896,7 +896,7 @@
         "sendBody": true,
         "contentType": "raw",
         "rawContentType": "application/json",
-        "body": "={{ JSON.stringify({ title: \"Implement \" + $json.branch, head: $json.branch, base: \"main\", body: $json.marker + \"\\n\\n\" + $json.summary }) }}",
+        "body": "={{ JSON.stringify({ title: \"Implement \" + $json.branch, head: $json.branch, base: \"main\", body: $json.prBody ?? $json.marker + \"\\n\\n\" + $json.summary }) }}",
         "options": {
           "redirect": {
             "redirect": {
@@ -930,7 +930,7 @@
     },
     {
       "parameters": {
-        "jsCode": "return [{ json: $(\"Plan Pull Request\").itemMatching(0).json }];"
+        "jsCode": "const plan = $(\"Plan Pull Request\").itemMatching(0).json;\nconst pull = plan.existingPull ?? $input.first().json.body;\nif (plan.validation && (!Number.isSafeInteger(pull?.number) || pull.number < 1)) {\n  throw new Error(\"Missing pull request number\");\n}\nreturn [{ json: { ...plan, pullNumber: pull?.number,\n  needsFlag: Boolean(plan.validation?.flagged && !pull?.labels?.some(label => label.name === 'Flagged')),\n}, pairedItem: { item: 0 } }];"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -1493,6 +1493,242 @@
       ],
       "id": "5863f822-ef53-4f89-8454-bd6aeeb2fa3d",
       "name": "Gather Refreshed Timeline"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "ddb28051-7d75-4933-b410-970e300fbb8a",
+              "leftValue": "={{ $json.appendValidation ? \"yes\" : \"no\" }}",
+              "rightValue": "yes",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        4704,
+        -672
+      ],
+      "id": "a62b0528-976d-40c5-b64a-2cb137af083d",
+      "name": "Update Existing PR Body"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ $(\"Acquire Task Lock\").first().json.owner === String($execution.id) ? (\"https://api.github.com/repos/Isabellabmj/AI-Software-Factory\" + (\"/pulls/\" + $json.pullNumber)) : (() => { throw new Error(\"Run the workflow from its trigger to acquire the task lock\"); })() }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({ body: $json.updatedBody }) }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "timeout": 10000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4928,
+        -864
+      ],
+      "id": "cd7d3d7f-3415-4815-b978-6d8eda59278d",
+      "name": "Append Runner Validation",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "6bd4a88a-0e84-43cc-9534-ad4510b8c3dc",
+              "leftValue": "={{ $(\"Prepare QA Transition\").itemMatching(0).json.needsFlag ? \"yes\" : \"no\" }}",
+              "rightValue": "yes",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        5152,
+        -672
+      ],
+      "id": "982cc205-ba77-47a3-841d-c98aaefa0cf2",
+      "name": "PR Needs Flagged Label"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $(\"Acquire Task Lock\").first().json.owner === String($execution.id) ? (\"https://api.github.com/repos/Isabellabmj/AI-Software-Factory\" + (\"/labels\")) : (() => { throw new Error(\"Run the workflow from its trigger to acquire the task lock\"); })() }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({ name: \"Flagged\", color: \"D93F0B\" }) }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "timeout": 10000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json",
+              "neverError": true
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5376,
+        -864
+      ],
+      "id": "fbd01f2d-7fae-4387-89d4-cd3226d2b8c4",
+      "name": "Ensure Flagged Label",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $(\"Acquire Task Lock\").first().json.owner === String($execution.id) ? (\"https://api.github.com/repos/Isabellabmj/AI-Software-Factory\" + (\"/issues/\" + $(\"Prepare QA Transition\").itemMatching(0).json.pullNumber + \"/labels\")) : (() => { throw new Error(\"Run the workflow from its trigger to acquire the task lock\"); })() }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({ labels: [\"Flagged\"] }) }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "timeout": 10000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5600,
+        -864
+      ],
+      "id": "2e0e9c79-742d-4091-b442-87ffe0502547",
+      "name": "Flag Pull Request",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const plan = $(\"Prepare QA Transition\").itemMatching(0).json;\nconst response = $input.first().json;\nif (plan.needsFlag && (!Array.isArray(response.body) ||\n    !response.body.some(label => label.name === 'Flagged'))) return [{ json: { action: 'retry' } }];\nreturn [{ json: plan, pairedItem: { item: 0 } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5824,
+        -672
+      ],
+      "id": "8230af20-6ccb-4251-92ee-735e45d71782",
+      "name": "Confirm PR Validation"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "544a528f-3a66-4561-a435-78ade04b9e1d",
+              "leftValue": "={{ $json.action === \"retry\" ? \"no\" : \"yes\" }}",
+              "rightValue": "yes",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        6048,
+        -672
+      ],
+      "id": "af8f726f-7bc4-49fe-919f-f786e83dc3f4",
+      "name": "PR Validation Recorded"
     }
   ],
   "pinData": {},
@@ -1916,7 +2152,7 @@
       "main": [
         [
           {
-            "node": "Prepare Status Update",
+            "node": "Update Existing PR Body",
             "type": "main",
             "index": 0
           }
@@ -2178,6 +2414,125 @@
         [
           {
             "node": "Refresh Linked Issue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Existing PR Body": {
+      "main": [
+        [
+          {
+            "node": "Append Runner Validation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "PR Needs Flagged Label",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append Runner Validation": {
+      "main": [
+        [
+          {
+            "node": "PR Needs Flagged Label",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "For Each Runner Task",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PR Needs Flagged Label": {
+      "main": [
+        [
+          {
+            "node": "Ensure Flagged Label",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Confirm PR Validation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ensure Flagged Label": {
+      "main": [
+        [
+          {
+            "node": "Flag Pull Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "For Each Runner Task",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Flag Pull Request": {
+      "main": [
+        [
+          {
+            "node": "Confirm PR Validation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "For Each Runner Task",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Confirm PR Validation": {
+      "main": [
+        [
+          {
+            "node": "PR Validation Recorded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PR Validation Recorded": {
+      "main": [
+        [
+          {
+            "node": "Prepare Status Update",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "For Each Runner Task",
             "type": "main",
             "index": 0
           }

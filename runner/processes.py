@@ -147,7 +147,8 @@ class CommandRunner:
         self.job_name = job_name
         self.stop = stop
 
-    def run(self, args, *, cwd, env, scratch, name, timeout=120, data=b"", allowed=(0,), capture=True):
+    def run(self, args, *, cwd, env, scratch, name, timeout=120, data=b"", allowed=(0,),
+            capture=True, merge_stderr=False):
         gate = Path(__file__).with_name("process_gate.py").resolve()
         try:
             if self.stop is not None and self.stop.is_set():
@@ -164,7 +165,7 @@ class CommandRunner:
                     process = subprocess.Popen(
                         [sys.executable, "-I", str(gate), command_input.name, *map(str, args)],
                         cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=output,
-                        stderr=subprocess.DEVNULL, shell=False,
+                        stderr=subprocess.STDOUT if merge_stderr else subprocess.DEVNULL, shell=False,
                     )
                     process_resources.callback(reap_process, process)
                     process_resources.callback(process.stdin.close)
@@ -184,6 +185,8 @@ class CommandRunner:
                     raise CommandError(f"{name} exited with code {process.returncode}")
                 if capture:
                     output.seek(0)
+                    if merge_stderr:
+                        output.seek(max(0, output.seek(0, os.SEEK_END) - 65536))
                     return process.returncode, output.read()
                 return process.returncode, b""
         except subprocess.TimeoutExpired as error:

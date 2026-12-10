@@ -160,6 +160,21 @@ test('a Done result without branch changes stays Stuck across retries', () => {
   assert.equal(after.effectiveStatus, 'Stuck');
 });
 
+test('adds validation to an existing PR while preserving its description', () => {
+  const validation = { changed_files: 1, tests: ['Python: passed (exit 0)'], flagged: false };
+  const done = plan(validate(result('Done', { validation })));
+  const pull = { number: 31, state: 'open', body: 'Existing description',
+    head: { ref: 'issue-18', repo: { full_name: repository } },
+    base: { ref: 'main', repo: { full_name: repository } } };
+  const choose = body => run('Plan Pull Request', [response([{ ...pull, body }])],
+    { 'Plan Result Handling': done })[0];
+  const first = choose(pull.body);
+  assert.equal(first.appendValidation, true);
+  assert.match(first.updatedBody, /^Existing description[\s\S]+Python: passed/);
+  assert.doesNotMatch(first.updatedBody, /Advarsel/);
+  assert.equal(choose(first.updatedBody).appendValidation, false);
+});
+
 test('acknowledges only after GitHub work and persists completion only on verified ACK', () => {
   const finished = plan(validate(result('Done')));
   const ack = node('Acknowledge Runner Result').parameters;
@@ -198,7 +213,8 @@ test('uses portable setup, shared lock, and resumes after transport or API failu
     assert.deepEqual(next(step.name, 1), [loop]);
     if (step.parameters.method) writes.push(step.name);
   }
-  assert.deepEqual(writes, ['Create Pull Request', 'Post Result Comment', 'Update Issue Status', 'Acknowledge Runner Result']);
+  assert.deepEqual(writes, ['Create Pull Request', 'Post Result Comment', 'Update Issue Status', 'Acknowledge Runner Result',
+    'Append Runner Validation', 'Ensure Flagged Label', 'Flag Pull Request']);
   for (const step of workflow.nodes.filter(step => step.type === 'n8n-nodes-base.dataTable')) {
     assert.equal(step.parameters.dataTableId.value, 'factory_runner_tasks');
   }
@@ -311,6 +327,53 @@ test('resumes Done after a lost PR response without reopening or acknowledging e
   assert.deepEqual(issueData.labels, labels('bug', 'Your QA'));
   assert.equal(stored.result_processed, true);
   assert.equal(pulls.length, 1);
+});
+
+test('records independent results and retries a missing Flagged label before QA', () => {
+  const stored = { ...dispatch };
+  const pulls = [];
+  let issueData = issue;
+  const validation = { changed_files: 2, tests: ['Node.js: passed (exit 0), 42 tests'], flagged: true };
+  let labelAttempts = 0;
+  const http = (name, url, body) => {
+    switch (name) {
+      case 'Get Runner Result': return response(result('Done', { validation }));
+      case 'Get Linked Issue':
+      case 'Refresh Linked Issue': return response(issueData);
+      case 'Get Issue Timeline':
+      case 'Refresh Issue Timeline': return response([building]);
+      case 'Find Existing Pull Requests': return response(pulls);
+      case 'Compare Issue Branch': return response({ ahead_by: 1, files: [{}] });
+      case 'Create Pull Request': {
+        assert.match(body.body, /Node\.js: passed \(exit 0\), 42 tests/);
+        assert.match(body.body, /Advarsel.*\.github/);
+        const pull = { number: 31, body: body.body, state: 'open', labels: [],
+          head: { ref: body.head, repo: { full_name: repository } },
+          base: { ref: body.base, repo: { full_name: repository } } };
+        pulls.push(pull);
+        return response(pull, 201);
+      }
+      case 'Ensure Flagged Label': return response({}, 422);
+      case 'Flag Pull Request':
+        assert.ok(url.endsWith('/issues/31/labels'));
+        assert.deepEqual(body.labels, ['Flagged']);
+        if (++labelAttempts === 1) return undefined;
+        pulls[0].labels = labels('Flagged');
+        return response(pulls[0].labels);
+      case 'Update Issue Status':
+        issueData = { ...issue, labels: labels(...body.labels) };
+        return response(issueData);
+      case 'Acknowledge Runner Result':
+        return response(result('Done', { validation, acknowledged: true }));
+      default: assert.fail('Unexpected step ' + name);
+    }
+  };
+  assert.equal(fixtureRun(stored, http).at(-1), 'Flag Pull Request');
+  assert.equal(stored.result_processed, undefined);
+  assert.equal(fixtureRun(stored, http).at(-1), 'Mark Result Processed');
+  assert.equal(pulls.length, 1);
+  assert.deepEqual(pulls[0].labels, labels('Flagged'));
+  assert.deepEqual(issueData.labels, labels('bug', 'Your QA'));
 });
 
 test('late terminal results only acknowledge closed issues, including closure during result handling', () => {
