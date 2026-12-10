@@ -7,9 +7,9 @@ from pathlib import Path
 import re
 import shutil
 import stat
-import sys
 import tempfile
 
+from .containers import Containers
 from .processes import CommandError, managed_resources, windows_environment
 from .store import stuck
 
@@ -171,20 +171,11 @@ class Development:
 
         schema = directory / "result-schema.json"
         output = directory / "result.json"
-        agent_temp = directory / "agent-temp"
-        agent_temp.mkdir()
         schema.write_text(json.dumps(RESULT_SCHEMA), encoding="utf-8")
-        agent_env = {key: value for key, value in base_env.items() if key.upper() not in ("TMP", "TEMP")}
-        agent_env.update(CODEX_HOME=str(self.config.codex_home), TMP=str(agent_temp), TEMP=str(agent_temp))
-        self.commands.run(
-            [self.config.codex_exe, "--ask-for-approval", "never", "exec",
-             "--sandbox", "workspace-write", "--ignore-user-config",
-             "-c", f'windows.sandbox="{self.config.sandbox}"',
-             "-c", "sandbox_workspace_write.network_access=false",
-             "--cd", work, "--ephemeral", "--skip-git-repo-check",
-             "--output-schema", schema, "--output-last-message", output, "-"],
-            cwd=work, env=agent_env, scratch=directory, name="Codex", timeout=AGENT_TIMEOUT, capture=False,
-            data=("Implement the approved specification below in this isolated workspace. "
+        containers = Containers(self.config, self.commands, directory, base_env)
+        result = containers.agent(
+            work, output, schema,
+            ("Implement the approved specification below in this isolated workspace. "
                   "Use only local files and available sandboxed tools. Do not commit, push, "
                   "or create, approve, or merge pull requests. Follow these result rules:\n"
                   "- Done: The implementation is complete. Both questions and errors must be empty arrays. "
@@ -193,11 +184,12 @@ class Development:
                   "- Stuck: A real implementation failure occurred. Include at least one error "
                   "description in errors.\n\n"
                   + specification).encode("utf-8"),
+            read_result, AGENT_TIMEOUT,
         )
-        result = read_result(output)
         if result["status"] != "Done":
             return result
 
+        work = directory / "agent-workspace"
         validate_tree(work)
         tree = (f"--git-dir={checkout / '.git'}", f"--work-tree={work}")
         git("stage", *tree, "add", "--all", cwd=work)
@@ -216,7 +208,7 @@ class Development:
         snapshot = directory / "validation"
         snapshot.mkdir()
         git("export staged files", *tree, "checkout-index", "--all", f"--prefix={snapshot.as_posix()}/", cwd=work)
-        tests, failures = self.run_tests(snapshot, directory, paths, agent_env)
+        tests, failures = self.run_tests(snapshot, paths, containers)
         validation = {"changed_files": len(changes), "tests": tests, "flagged": flagged}
         if failures:
             result = dict(stuck(failures[0]), errors=failures)
@@ -229,35 +221,25 @@ class Development:
         result["validation"] = validation
         return result
 
-    def run_tests(self, snapshot, directory, paths, env):
+    def run_tests(self, snapshot, paths, containers):
         suites = []
         if any(test_kind(path) in {"js", "cjs", "mjs"} for path in paths):
-            path = next((value for key, value in env.items() if key.upper() == "PATH"), os.defpath)
-            node = shutil.which("node.exe", path=path)
-            suites.append(("Node.js", node, ["--test", "--test-reporter=tap"]))
+            suites.append(("Node.js", ["node", "--test", "--test-reporter=tap"]))
         for folder in ("runner/tests", "products/calculator"):
             if any(path.startswith(folder + "/") and path.rsplit("/", 1)[-1].startswith("test")
                    and path.endswith(".py") for path in paths):
-                suites.append((f"Python ({folder})", sys.executable,
-                               ["-B", "-m", "unittest", "discover", "-s", folder, "-v"]))
+                suites.append((f"Python ({folder})", ["python", "-B", "-m", "unittest",
+                                                      "discover", "-s", folder, "-v"]))
 
         reports, failures = [], []
-        test_home = directory / "test-codex-home"
-        test_home.mkdir()
-        test_temp = directory / "test-temp"
-        test_temp.mkdir()
-        test_env = dict(env, CODEX_HOME=str(test_home), TMP=str(test_temp), TEMP=str(test_temp))
-        for name, executable, args in suites:
+        for name, args in suites:
             try:
-                if not executable:
-                    raise CommandError(f"{name} runtime is unavailable")
-                code, output = self.commands.run(
-                    [self.config.codex_exe, "sandbox", "-c", 'sandbox_mode="workspace-write"',
-                     "-c", f'windows.sandbox="{self.config.sandbox}"',
-                     "-c", "sandbox_workspace_write.network_access=false", "--", executable, *args],
-                    cwd=snapshot, env=test_env, scratch=directory, name=f"{name} tests",
-                    timeout=TEST_TIMEOUT, allowed=range(256), merge_stderr=True,
-                )
+                # Each suite starts from the staged snapshot, with no model volume.
+                with containers.workspace(snapshot) as container:
+                    code, output = containers.docker(
+                        f"{name} tests", "exec", container, *args, timeout=TEST_TIMEOUT,
+                        allowed=range(256), merge_stderr=True, output_limit=8 * 1024 * 1024,
+                    )
                 outcome = "passed" if code == 0 else "failed"
                 report = f"{name}: {outcome} (exit {code})"
                 count = re.findall(rb"(?m)^(?:# tests (\d+)|Ran (\d+) tests? in )", output)

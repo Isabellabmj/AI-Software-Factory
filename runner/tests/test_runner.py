@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import io
 import json
 from pathlib import Path
 import os
@@ -8,6 +9,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import tarfile
 from threading import Event, Thread
 import time
 from types import SimpleNamespace
@@ -317,9 +319,9 @@ class LocalGit(unittest.TestCase):
         self.git("init", "--bare", "--initial-branch=main", self.remote)
         self.copy_ref(self.source / ".git", "HEAD", self.remote, "refs/heads/main")
         (self.source / "hello.txt").write_text("uncommitted local change", encoding="utf-8")
-        self.config = SimpleNamespace(state_dir=self.state, git_exe=shutil.which("git"), codex_exe="fake-codex",
-                                      git_name="Runner", git_email="runner@example.invalid", git_token="fake-token",
-                                      codex_home=self.root / "auth", sandbox="mxc")
+        self.config = SimpleNamespace(state_dir=self.state, git_exe=shutil.which("git"), docker_exe="fake-docker",
+                                      agent_image="fixture", model_volume="fixture-socket", model_name="fixture",
+                                      git_name="Runner", git_email="runner@example.invalid", git_token="fake-token")
         self.commands = []
         self.agent_result = DONE
         self.add_git_metadata = False
@@ -343,38 +345,49 @@ class LocalGit(unittest.TestCase):
 
     def invoke(self, args, *, cwd, env, name, timeout=120, data=b"", allowed=(0,), capture=True, **_kwargs):
         self.commands.append((name, args))
-        if name == "Codex":
-            self.assertEqual(timeout, 1800)
-            self.assertFalse(capture)
-            self.assertIn(b"Approved fixture specification", data)
-            for instruction in (
-                b"Both questions and errors must be empty arrays.",
-                b"Document non-blocking environment limitations in summary",
-                b"Include at least one question in questions.",
-                b"A real implementation failure occurred.",
-                b"at least one error description in errors.",
-            ):
-                self.assertIn(instruction, data)
-            self.assertEqual(args[1:6], ["--ask-for-approval", "never", "exec", "--sandbox", "workspace-write"])
-            self.assertIn("--ignore-user-config", args)
-            self.assertIn('windows.sandbox="mxc"', args)
-            self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", args)
+        if args[0] == "fake-docker":
             self.assertNotIn("GIT_CONFIG_VALUE_0", env)
             self.assertNotIn("RUNNER_API_KEY", env)
             self.assertNotIn("GIT_ALLOW_PROTOCOL", env)
-            self.assertEqual(list(cwd.glob(".git")), [])
-            if self.add_git_metadata:
-                (cwd / ".git").mkdir()
-            self.edit_workspace(cwd)
-            Path(args[args.index("--output-last-message") + 1]).write_text(json.dumps(self.agent_result),
-                                                                            encoding="utf-8")
+            if name == "Model socket volume lookup":
+                return 0, b'{"Driver":"local","Options":null}'
+            if name == "Docker image inspection":
+                return 0, b'{"Id":"sha256:fixture","Config":{"Volumes":null}}'
+            if name == "Docker container creation":
+                self.assertIn("--network=none", args)
+                self.assertIn("--cap-drop=ALL", args)
+                self.assertIn("--pull=never", args)
+                self.assertIn("--user=10001:10001", args)
+                if "--mount" in args:
+                    self.assertEqual(args[args.index("--mount") + 1],
+                                     "type=volume,source=fixture-socket,target=/model,readonly,volume-nocopy")
+            if name == "Docker snapshot upload":
+                self.container_work = Path(args[-2])
+                self.assertFalse((self.container_work / ".git").exists())
+            if name == "Codex":
+                self.assertEqual(timeout, 1800)
+                self.assertFalse(capture)
+                self.assertIn(b"Approved fixture specification", data)
+                if self.add_git_metadata:
+                    (self.container_work / ".git").mkdir()
+                self.edit_workspace(self.container_work)
+            if name in ("Docker result download", "Docker workspace download"):
+                buffer = io.BytesIO()
+                with tarfile.open(fileobj=buffer, mode="w") as archive:
+                    if name == "Docker workspace download":
+                        archive.add(self.container_work, arcname="workspace")
+                    else:
+                        result = json.dumps(self.agent_result).encode()
+                        member = tarfile.TarInfo("result.json")
+                        member.size = len(result)
+                        archive.addfile(member, io.BytesIO(result))
+                return 0, buffer.getvalue()
+            if name == "Python (products/calculator) tests":
+                self.assertEqual(args[-7:], ["-B", "-m", "unittest", "discover", "-s",
+                                             "products/calculator", "-v"])
+                self.assertTrue((self.container_work / "products/calculator/test_fixture.py").is_file())
+                return self.test_exit, b"Ran 1 test in 0.001s\n"
             return 0, b""
-        if name == "Python (products/calculator) tests":
-            self.assertEqual(args[-7:], ["-B", "-m", "unittest", "discover", "-s", "products/calculator", "-v"])
-            self.assertNotIn("GIT_CONFIG_VALUE_0", env)
-            self.assertFalse((cwd / ".git").exists())
-            self.assertTrue((cwd / "products/calculator/test_fixture.py").is_file())
-            return self.test_exit, b"Ran 1 test in 0.001s\n"
         self.assertEqual(env["GIT_ALLOW_PROTOCOL"], "https")
         if name == "Git clone":
             # Simulate transport while keeping real index, diff, and checkout operations.
@@ -418,7 +431,9 @@ class LocalGit(unittest.TestCase):
         for push in pushes:
             self.assertEqual(push[-2:], [REPOSITORY, "HEAD:refs/heads/issue-12"])
             self.assertNotIn("--force", push)
-        self.assertTrue(all(name.startswith("Git ") or name == "Codex" for name, _ in self.commands))
+        names = [name for name, _ in self.commands]
+        self.assertLess(names.index("Docker agent stop"), names.index("Docker workspace download"))
+        self.assertLess(names.index("Docker container cleanup"), names.index("Git stage"))
 
     def test_no_changes_returns_stuck_without_publishing(self):
         self.edit_workspace = lambda work: None
