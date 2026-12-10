@@ -386,7 +386,8 @@ class LocalGit(unittest.TestCase):
                 self.assertEqual(args[-7:], ["-B", "-m", "unittest", "discover", "-s",
                                              "products/calculator", "-v"])
                 self.assertTrue((self.container_work / "products/calculator/test_fixture.py").is_file())
-                return self.test_exit, b"Ran 1 test in 0.001s\n"
+                failure = b"FAIL: test_add (test_fixture.Calculator.test_add)\nprivate traceback\n"
+                return self.test_exit, (failure if self.test_exit else b"") + b"Ran 1 test in 0.001s\n"
             return 0, b""
         self.assertEqual(env["GIT_ALLOW_PROTOCOL"], "https")
         if name in ("Git clone", "Git push"):
@@ -457,6 +458,8 @@ class LocalGit(unittest.TestCase):
         result = self.develop()
         self.assertEqual(result["status"], "Stuck")
         self.assertIn("exit 1", result["errors"][0])
+        self.assertIn("FAIL test_fixture.Calculator.test_add", result["errors"][0])
+        self.assertNotIn("private traceback", result["errors"][0])
         self.assertFalse(any(name in ("Git commit", "Git push") for name, _ in self.commands))
 
         self.commands.clear()

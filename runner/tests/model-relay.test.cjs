@@ -41,9 +41,13 @@ test('model relay streams inference and restricts upstream requests to fixed mod
   assert.equal((await fetch(url + '/v1/responses', { method: 'POST',
     body: new ReadableStream({ start(controller) { controller.close(); } }), duplex: 'half',
   })).status, 400);
+  for (const body of ['{', '[]', '{"tools":[{"type":"web_search"}]}',
+    '{"tools":[{"type":"mcp","server_url":"https://example.invalid"}]}']) {
+    assert.equal((await fetch(url + '/v1/responses', { method: 'POST', body })).status, 400);
+  }
   assert.deepEqual(requests, []);
 
-  const body = '{"stream":true}';
+  const body = '{"stream":true,"tools":[{"type":"function","name":"shell"},{"type":"custom","name":"apply_patch"}]}';
   const response = await fetch(url + '/v1/responses', {
     method: 'POST', headers: { authorization: 'local-only', 'x-forwarded-host': 'invalid' }, body,
   });

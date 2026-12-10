@@ -6,8 +6,22 @@ const { pipeline } = require('node:stream');
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
 const MODEL_TIMEOUT_MS = 5 * 60 * 1000;
 
+function inferenceBody(body) {
+  try {
+    const request = JSON.parse(body);
+    const valid = request && typeof request === 'object' && !Array.isArray(request)
+      && (request.tools === undefined || (Array.isArray(request.tools)
+        && request.tools.every(tool => tool && ['function', 'custom'].includes(tool.type))));
+    // Send the parsed representation so duplicate keys cannot be interpreted
+    // differently by the model server.
+    return valid ? Buffer.from(JSON.stringify(request)) : null;
+  } catch {
+    return null;
+  }
+}
+
 function createRelay(host, port) {
-  const server = http.createServer((request, response) => {
+  const server = http.createServer(async (request, response) => {
     const models = request.method === 'GET' && request.url === '/v1/models';
     const inference = request.method === 'POST' && request.url === '/v1/responses';
     if (!models && !inference) {
@@ -17,13 +31,27 @@ function createRelay(host, port) {
 
     const length = request.headers['content-length'];
     const headers = { accept: 'application/json, text/event-stream' };
+    let body;
     if (inference) {
       if (!length || !/^[1-9]\d*$/.test(length) || Number(length) > MAX_BODY_BYTES) {
         response.writeHead(400, { connection: 'close' }).end();
         return;
       }
+      const chunks = [];
+      try {
+        for await (const chunk of request) chunks.push(chunk);
+      } catch {
+        response.destroy();
+        return;
+      }
+      const received = Buffer.concat(chunks);
+      body = received.length === Number(length) ? inferenceBody(received) : null;
+      if (!body || body.length > MAX_BODY_BYTES) {
+        response.writeHead(400, { connection: 'close' }).end();
+        return;
+      }
       headers['content-type'] = 'application/json';
-      headers['content-length'] = length;
+      headers['content-length'] = body.length;
     }
 
     const upstream = http.request({
@@ -46,8 +74,7 @@ function createRelay(host, port) {
     });
     request.on('error', () => upstream.destroy());
     response.on('close', () => upstream.destroy());
-    if (inference) request.pipe(upstream);
-    else upstream.end();
+    upstream.end(body);
   });
   server.maxConnections = 32;
   return server;

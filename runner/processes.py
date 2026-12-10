@@ -40,6 +40,26 @@ def reap_process(process):
     process.wait(timeout=10)
 
 
+@contextmanager
+def command_file(scratch):
+    with managed_resources() as resources:
+        file = tempfile.TemporaryFile(dir=scratch)
+        path = Path(file.name)
+
+        def wait_until_removed():
+            # Windows removes the directory entry after the last inherited
+            # handle closes, which can happen after the Job Object is empty.
+            deadline = time.monotonic() + 10
+            while path.name in os.listdir(path.parent):
+                if time.monotonic() >= deadline:
+                    raise CommandError("Windows did not remove a temporary command file")
+                time.sleep(0.02)
+
+        resources.callback(wait_until_removed)
+        resources.enter_context(file)
+        yield file
+
+
 class BasicLimits(ctypes.Structure):
     _fields_ = [
         ("process_time", ctypes.c_longlong), ("job_time", ctypes.c_longlong),
@@ -154,10 +174,8 @@ class CommandRunner:
             if not during_shutdown and self.stop is not None and self.stop.is_set():
                 raise CommandError("Runner stopped before the command could start")
             with managed_resources() as resources:
-                # Windows deletes these files after the last handle closes, even
-                # if a terminated descendant is still closing inherited handles.
-                command_input = resources.enter_context(tempfile.TemporaryFile(dir=scratch))
-                output = resources.enter_context(tempfile.TemporaryFile(dir=scratch)) if capture else subprocess.DEVNULL
+                command_input = resources.enter_context(command_file(scratch))
+                output = resources.enter_context(command_file(scratch)) if capture else subprocess.DEVNULL
                 job = resources.enter_context(WindowsJob(self.job_name))
                 command_input.write(data)
                 command_input.flush()

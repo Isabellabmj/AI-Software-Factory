@@ -246,6 +246,19 @@ class Development:
                 count = re.findall(rb"(?m)^(?:# tests (\d+)|Ran (\d+) tests? in )", output)
                 if count:
                     report += f", {int(count[-1][0] or count[-1][1])} tests"
+                if code and name.startswith("Python"):
+                    # Preserve unittest failure identifiers without returning tracebacks
+                    # or free-form process output in the task result.
+                    failed_tests = re.findall(
+                        rb"(?m)^(FAIL|ERROR): ([a-zA-Z0-9_]{1,100}) \(([a-zA-Z0-9_.]{1,180})\)\r?$",
+                        output,
+                    )
+                    if failed_tests:
+                        identifiers = [
+                            f"{kind.decode()} {qualified.decode()}"
+                            for kind, _, qualified in failed_tests[:5]
+                        ]
+                        report += " [" + ", ".join(identifiers) + "]"
                 if code:
                     failures.append(report)
             except CommandError as error:
