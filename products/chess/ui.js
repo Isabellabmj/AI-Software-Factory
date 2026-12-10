@@ -4,6 +4,7 @@ const game = createGame();
 const boardElement = document.querySelector('#board');
 const turnElement = document.querySelector('#turn');
 const moveCountElement = document.querySelector('#move-count');
+const errorElement = document.querySelector('#move-error');
 const pieces = {
   king: ['♚', 'konge'],
   queen: ['♛', 'dronning'],
@@ -28,8 +29,16 @@ const squares = game.board.map((_, index) => {
 });
 
 function render() {
-  const status = colors[game.turn] + ' i træk';
+  const turnText = colors[game.turn] + ' i træk';
+  const status = {
+    active: turnText,
+    check: turnText + ' (skak)',
+    checkmate: 'Skakmat. ' + colors[game.turn === 'white' ? 'black' : 'white'] + ' vinder.',
+    stalemate: 'Pat. Spillet er remis.',
+  }[game.status];
   if (turnElement.textContent !== status) turnElement.textContent = status;
+  const error = game.error ?? '';
+  if (errorElement.textContent !== error) errorElement.textContent = error;
   const moveCountText = 'Antal træk: ' + game.moveCount;
   if (moveCountElement.textContent !== moveCountText) moveCountElement.textContent = moveCountText;
   game.board.forEach((piece, index) => {

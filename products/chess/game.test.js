@@ -45,32 +45,148 @@ test('only the current player can select a piece, and selection can change or cl
 test('moving to an empty square and capturing each pass the turn', () => {
   const game = createGame();
   game.selectSquare(48);
-  game.selectSquare(24);
+  game.selectSquare(32);
   assert.equal(game.board[48], null);
-  assert.deepEqual(game.board[24], { color: 'white', type: 'pawn' });
+  assert.deepEqual(game.board[32], { color: 'white', type: 'pawn' });
   assert.equal(game.selected, null);
   assert.equal(game.turn, 'black');
   assert.equal(game.moveCount, 1);
-  game.selectSquare(24);
+  game.selectSquare(32);
   assert.equal(game.selected, null);
   game.selectSquare(1);
+  game.selectSquare(18);
+  game.selectSquare(32);
   game.selectSquare(24);
-  assert.equal(game.board[1], null);
+  game.selectSquare(18);
+  game.selectSquare(24);
+  assert.equal(game.board[18], null);
   assert.deepEqual(game.board[24], { color: 'black', type: 'knight' });
   assert.equal(game.board.filter(Boolean).length, 31);
   assert.equal(game.selected, null);
   assert.equal(game.turn, 'white');
-  assert.equal(game.moveCount, 2);
+  assert.equal(game.moveCount, 4);
   assert.equal(createGame().moveCount, 0);
+});
+
+const squareIndex = square => (8 - Number(square[1])) * 8 + 'abcdefgh'.indexOf(square[0]);
+
+function gameAt(pieces, turn = 'white') {
+  const position = Array(64).fill(null);
+  for (const [square, color, type] of pieces) {
+    position[squareIndex(square)] = { color, type };
+  }
+  return createGame({ position, turn });
+}
+
+function play(game, from, to) {
+  game.selectSquare(squareIndex(from));
+  game.selectSquare(squareIndex(to));
+}
+
+const kings = [['a1', 'white', 'king'], ['h8', 'black', 'king']];
+
+for (const [type, from, legal, illegal] of [
+  ['king', 'a1', ['a2', 'b2'], ['a3', 'h1']],
+  ['queen', 'd4', ['d7', 'g7'], ['e6']],
+  ['rook', 'd4', ['d7', 'g4'], ['g7']],
+  ['bishop', 'd4', ['g7', 'b2'], ['d7']],
+  ['knight', 'd4', ['e6', 'b3'], ['d6', 'e5']],
+  ['pawn', 'd2', ['d3', 'd4'], ['c3', 'd1', 'd5']],
+]) {
+  test(type + ' accepts legal moves and rejects illegal moves without changing the position', () => {
+    const pieces = type === 'king' ? kings : [...kings, [from, 'white', type]];
+    for (const to of legal) {
+      const game = gameAt(pieces);
+      play(game, from, to);
+      assert.equal(game.error, null);
+      assert.deepEqual(game.board[squareIndex(to)], { color: 'white', type });
+      assert.equal(game.moveCount, 1);
+    }
+    for (const to of illegal) {
+      const game = gameAt(pieces);
+      const before = game.board;
+      play(game, from, to);
+      assert.equal(game.error, 'Ulovligt træk.');
+      assert.deepEqual(game.board, before);
+      assert.equal(game.turn, 'white');
+      assert.equal(game.moveCount, 0);
+    }
+  });
+}
+
+test('sliding pieces and pawns cannot cross occupied squares, while knights can jump', () => {
+  for (const [type, from, blocker, to, legal] of [
+    ['rook', 'd4', 'd5', 'd7', false],
+    ['bishop', 'd4', 'e5', 'g7', false],
+    ['queen', 'd4', 'e5', 'g7', false],
+    ['pawn', 'd2', 'd3', 'd4', false],
+    ['knight', 'd4', 'd5', 'e6', true],
+  ]) {
+    const game = gameAt([...kings, [from, 'white', type], [blocker, 'white', 'pawn']]);
+    play(game, from, to);
+    assert.equal(game.moveCount, Number(legal));
+  }
+});
+
+test('black pawns capture diagonally and cannot capture straight ahead', () => {
+  const game = gameAt([
+    ...kings, ['d7', 'black', 'pawn'], ['d6', 'white', 'knight'], ['e6', 'white', 'rook'],
+  ], 'black');
+  play(game, 'd7', 'd6');
+  assert.equal(game.error, 'Ulovligt træk.');
+  game.selectSquare(squareIndex('e6'));
+  assert.deepEqual(game.board[squareIndex('e6')], { color: 'black', type: 'pawn' });
+});
+
+test('moves that expose the king, enter pawn attacks or capture the king are rejected', () => {
+  for (const [pieces, from, to] of [
+    [[['e1', 'white', 'king'], ['e2', 'white', 'rook'],
+      ['e8', 'black', 'rook'], ['h8', 'black', 'king']], 'e2', 'd2'],
+    [[...kings, ['c3', 'black', 'pawn']], 'a1', 'b2'],
+    [[['a1', 'white', 'king'], ['h1', 'white', 'rook'], ['h8', 'black', 'king']], 'h1', 'h8'],
+    [[['a1', 'white', 'king'], ['c1', 'black', 'king']], 'a1', 'b1'],
+  ]) {
+    const game = gameAt(pieces);
+    play(game, from, to);
+    assert.equal(game.error, 'Ulovligt træk.');
+    assert.equal(game.moveCount, 0);
+  }
+});
+
+test('check is reported and the player must resolve it', () => {
+  const game = gameAt([...kings, ['g1', 'white', 'rook'], ['b7', 'black', 'pawn']]);
+  play(game, 'g1', 'h1');
+  assert.equal(game.status, 'check');
+  play(game, 'b7', 'b6');
+  assert.equal(game.error, 'Ulovligt træk.');
+  play(game, 'h8', 'g8');
+  assert.equal(game.status, 'active');
+  assert.equal(game.moveCount, 2);
+});
+
+test('checkmate and stalemate are reported and end the game', () => {
+  for (const [destination, status] of [['b7', 'checkmate'], ['c7', 'stalemate']]) {
+    const game = gameAt([['c6', 'white', 'king'], ['b6', 'white', 'queen'], ['a8', 'black', 'king']]);
+    play(game, 'b6', destination);
+    assert.equal(game.status, status);
+    const before = game.board;
+    play(game, 'a8', 'a7');
+    assert.equal(game.error, 'Spillet er slut.');
+    assert.deepEqual(game.board, before);
+    assert.equal(game.moveCount, 1);
+  }
 });
 
 test('browser scripts render the board and update it when squares are clicked', () => {
   const squares = [];
   const turn = {};
   const moveCount = {};
+  const error = {};
   const board = { append: square => squares.push(square) };
   const document = {
-    querySelector: selector => ({ '#board': board, '#turn': turn, '#move-count': moveCount })[selector],
+    querySelector: selector => ({
+      '#board': board, '#turn': turn, '#move-count': moveCount, '#move-error': error,
+    })[selector],
     createElement(tag) {
       assert.equal(tag, 'button');
       const attributes = {};
@@ -105,13 +221,17 @@ test('browser scripts render the board and update it when squares are clicked', 
   squares[48].click();
   assert.equal(squares[48].attributes['aria-pressed'], 'true');
   assert.equal(moveCount.textContent, 'Antal træk: 0');
+  squares[24].click();
+  assert.equal(error.textContent, 'Ulovligt træk.');
+  assert.equal(squares[48].attributes['aria-pressed'], 'true');
   squares[32].click();
+  assert.equal(error.textContent, '');
   assert.equal(squares[48].attributes['aria-label'], 'a2, tomt felt');
   assert.equal(squares[32].attributes['aria-label'], 'a4, hvid bonde');
   assert.equal(moveCount.textContent, 'Antal træk: 1');
   assert.equal(turn.textContent, 'Sort i træk');
   squares[1].click();
-  squares[32].click();
+  squares[18].click();
   assert.equal(moveCount.textContent, 'Antal træk: 2');
   assert.equal(turn.textContent, 'Hvid i træk');
 });
