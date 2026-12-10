@@ -57,6 +57,38 @@ class API(unittest.TestCase):
                 "issue_id": 12, "specification": "Approved", field: "untrusted",
             }).status_code, 400)
 
+    def test_recovery_only_finds_an_exact_submission_without_creating_work(self):
+        self.assertEqual(self.post(recover_only="true").status_code, 400)
+        self.assertEqual(self.post(recover_only=True).status_code, 404)
+        self.assertEqual(self.post(specification="", recover_only=True).status_code, 404)
+        self.assertFalse(self.wake.is_set())
+        self.assertIsNone(self.store.claim())
+
+        original = self.post().json["run_id"]
+        self.assertEqual(self.store.claim()["run_id"], original)
+        self.store.finish(original, DONE)
+        self.store.acknowledge(original)
+        self.wake.clear()
+
+        recovered = self.post(recover_only=True)
+        self.assertEqual(recovered.status_code, 200)
+        self.assertEqual(recovered.json["run_id"], original)
+        self.assertEqual(self.post(specification="Different", recover_only=True).status_code, 404)
+        self.assertEqual(self.post(restart_from=original, recover_only=True).status_code, 404)
+        self.assertFalse(self.wake.is_set())
+        self.assertIsNone(self.store.claim())
+
+        restarted = self.post(restart_from=original)
+        self.assertEqual(restarted.status_code, 202)
+        self.wake.clear()
+        recovered = self.post(restart_from=original, recover_only=True)
+        self.assertEqual(recovered.status_code, 200)
+        self.assertEqual(recovered.json["run_id"], restarted.json["run_id"])
+        self.assertEqual(self.post(issue_id=13, restart_from=original, recover_only=True).status_code, 404)
+        self.assertFalse(self.wake.is_set())
+        self.assertEqual(self.store.claim()["run_id"], restarted.json["run_id"])
+        self.assertIsNone(self.store.claim())
+
     def test_background_result_and_acknowledgement_survive_reopening_database(self):
         entered, finish, stop = Event(), Event(), Event()
 

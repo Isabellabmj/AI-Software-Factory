@@ -27,6 +27,7 @@ On n8n 2.36.9, the original Task Lock trigger at node version `1.3` was unrecogn
 ## Limits
 
 - All three workflows are serialized, even when they would work on different issues. Other workflows and direct GitHub edits are outside this lock.
+- Start Task reads the issue immediately before it decides whether to submit new work or recover an existing run. Collect Results fetches the latest timeline first, then reads the issue immediately before deciding whether to update its labels. A manual close, reopen, or label edit can still land between a read and the following request. GitHub does not make these reads and writes atomic, and a close does not cancel a Runner request already in flight. Track Pull Requests reconciles a still-closed issue to `Done` on a subsequent successful scan.
 - n8n does not dispatch Error Trigger for manual editor runs. Successful and handled manual runs still release through their normal branch. For an intentional manual stop after acquisition, place it after **Release Task Lock** if cleanup must happen before the failure. Unexpected manual failures, crashes, and failures of the cleanup workflow rely on the next run's recovery. Scheduled cleanup is asynchronous.
 - Recovery requires n8n to confirm that the previous lock owner's execution has stopped.
 - Simultaneous acquisition attempts against an initially free lock were covered by automated tests only. Live contention testing verified that a second workflow was blocked while a first workflow already held the lock.

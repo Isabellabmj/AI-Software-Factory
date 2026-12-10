@@ -53,7 +53,7 @@ class Store:
         db.row_factory = sqlite3.Row
         return db
 
-    def submit(self, issue_id, specification, restart_from=None):
+    def submit(self, issue_id, specification, restart_from=None, *, recover_only=False):
         digest = hashlib.sha256(specification.encode("utf-8")).hexdigest()
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -65,8 +65,12 @@ class Store:
                 existing = db.execute("SELECT * FROM tasks WHERE restart_from = ?", (restart_from,)).fetchone()
             if existing:
                 if existing["issue_id"] != issue_id or existing["spec_hash"] != digest:
+                    if recover_only:
+                        return None, False
                     raise Busy("Restart does not match the recorded submission")
                 return self.public(existing), False
+            if recover_only:
+                return None, False
             if db.execute("SELECT 1 FROM tasks WHERE phase IN ('Queued', 'Running')").fetchone():
                 raise Busy("Another development task is active")
             latest = db.execute(

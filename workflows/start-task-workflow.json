@@ -270,7 +270,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const owner = 'Isabellabmj';\nconst issues = new Map();\nconst statuses = ['Ideas', 'Refining', 'Ready for approval', 'Approved', 'Building', 'Your QA', 'Waiting for you', 'Stuck', 'Done'];\nconst dispatches = new Map();\nconst recordedAnswers = new Map();\nconst consumedRestarts = new Map();\nfor (const { json: row } of $('Read Dispatch History').all()) {\n  if (row.restart_approval_id) {\n    if (!consumedRestarts.has(row.issue_number)) consumedRestarts.set(row.issue_number, new Set());\n    consumedRestarts.get(row.issue_number).add(row.restart_approval_id);\n  }\n  if (row.status === 'Question' && row.result_processed === true && row.resume_answer) {\n    const answer = JSON.parse(row.resume_answer);\n    recordedAnswers.set(answer.waiting_id, { row, answer });\n  }\n  if (Number.isSafeInteger(row.id) && row.id > (dispatches.get(row.issue_number)?.id ?? 0)) {\n    dispatches.set(row.issue_number, row);\n  }\n}\n\nfor (const [index, response] of $input.all().entries()) {\n  const issue = $('Restore Approved Tasks').itemMatching(index).json;\n  if (issue.pull_request || issue.user?.login !== owner) continue;\n  if (!Array.isArray(response.json.body)) throw new Error('Invalid issue timeline');\n  if (!issues.has(issue.number)) issues.set(issue.number, []);\n  issues.get(issue.number).push(...response.json.body);\n}\n\nfor (const [number, events] of [...issues].sort(([a], [b]) => a - b)) {\n  const approvalIndex = events.findLastIndex(event =>\n    (event.event === 'labeled' || event.event === 'unlabeled') && event.label?.name === 'Approved'\n  );\n  const approval = events[approvalIndex];\n  if (approval?.event !== 'labeled' || approval.actor?.login !== owner) continue;\n\n  // An approval must follow the latest entry into QA, even if both labels briefly coexist.\n  const latestQAEntry = events.findLastIndex(event =>\n    event.event === 'labeled' && event.label?.name === 'Your QA'\n  );\n  if (latestQAEntry > approvalIndex) continue;\n\n  const changes = events.slice(0, approvalIndex).filter(event =>\n    (event.event === 'labeled' || event.event === 'unlabeled') && statuses.includes(event.label?.name));\n  // GitHub may emit the Waiting removal before or after the Approved addition.\n  if (changes.at(-1)?.event === 'unlabeled' && changes.at(-1).label.name === 'Waiting for you' &&\n      changes.at(-1).created_at === approval.created_at) {\n    changes.pop();\n  }\n  const restartApprovalId = String(approval.id ?? '');\n  if (consumedRestarts.get(number)?.has(restartApprovalId)) continue;\n  const waiting = changes.at(-1);\n  if (waiting?.event === 'labeled' && waiting.label.name === 'Waiting for you') {\n    const recorded = recordedAnswers.get(waiting.id);\n    if (recorded?.row.issue_number === number) {\n      // A newer dispatch already consumed this approval.\n      if (dispatches.get(number).id !== recorded.row.id) continue;\n      return [{ json: { issue_number: number, branch: 'issue-' + number,\n        specification: recorded.answer.specification } }];\n    }\n  }\n\n  const specification = events.slice(0, approvalIndex).findLast(event =>\n    event.event === 'commented' && event.user?.login === owner &&\n    /^\\[AI-REFINEMENT\\](?:\\r?\\n|$)/.test(event.body ?? '')\n  );\n  // An edit after approval means the current text has not been approved.\n  if (Date.parse(specification?.updated_at) > Date.parse(approval.created_at)) continue;\n  const task = { issue_number: number, branch: 'issue-' + number, specification: specification?.body ?? '' };\n  const lastStatusAdded = changes.findLast(event => event.event === 'labeled');\n  const fromQA = lastStatusAdded?.label.name === 'Your QA';\n  if (fromQA || lastStatusAdded?.label.name === 'Stuck') {\n    const previous = dispatches.get(number);\n    if (!/^\\d+$/.test(restartApprovalId)) continue;\n    if (fromQA) {\n      // GitHub may record removal of Your QA before or after addition of Approved.\n      const lastQAChange = events.findLast(event => event.label?.name === 'Your QA' &&\n        (event.event === 'labeled' || event.event === 'unlabeled'));\n      if (lastQAChange?.event !== 'unlabeled') continue;\n    }\n    const eligibleRun = fromQA\n      ? previous?.status === 'Done' && previous.result_processed === true\n      : previous?.status === 'Stuck' ||\n        (['Done', 'Question'].includes(previous?.status) && previous.result_processed === true);\n    if (eligibleRun && /^[a-f0-9]{32}$/.test(previous.run_id ?? '')) {\n      task.restart_from = previous.run_id;\n      // Preserve an answer already incorporated into the last run if its refinement is unchanged.\n      if (task.specification && previous.specification?.startsWith(\n        task.specification + '\\n\\n## Afklaring til Coding Agent\\n'\n      )) task.specification = previous.specification;\n    } else if (!fromQA && previous?.status === 'Rejected') {\n      // A rejected HTTP request has no Run ID of its own.\n      if (previous.restart_from) task.restart_from = previous.restart_from;\n    } else if (fromQA || previous) continue;\n    task.restart_approval_id = restartApprovalId;\n  }\n  return [{ json: task }];\n}\nreturn [];"
+        "jsCode": "const owner = 'Isabellabmj';\nconst issues = new Map();\nconst statuses = ['Ideas', 'Refining', 'Ready for approval', 'Approved', 'Building', 'Your QA', 'Waiting for you', 'Stuck', 'Done'];\nconst dispatches = new Map();\nconst recordedAnswers = new Map();\nconst consumedRestarts = new Map();\nfor (const { json: row } of $('Read Dispatch History').all()) {\n  if (row.restart_approval_id) {\n    if (!consumedRestarts.has(row.issue_number)) consumedRestarts.set(row.issue_number, new Set());\n    consumedRestarts.get(row.issue_number).add(row.restart_approval_id);\n  }\n  if (row.status === 'Question' && row.result_processed === true && row.resume_answer) {\n    const answer = JSON.parse(row.resume_answer);\n    recordedAnswers.set(answer.waiting_id, { row, answer });\n  }\n  if (Number.isSafeInteger(row.id) && row.id > (dispatches.get(row.issue_number)?.id ?? 0)) {\n    dispatches.set(row.issue_number, row);\n  }\n}\n\nfor (const [index, response] of $input.all().entries()) {\n  const issue = $('Restore Approved Tasks').itemMatching(index).json;\n  if (issue.state !== 'open' || issue.pull_request || issue.user?.login !== owner) continue;\n  if (!Array.isArray(response.json.body)) throw new Error('Invalid issue timeline');\n  if (!issues.has(issue.number)) issues.set(issue.number, []);\n  issues.get(issue.number).push(...response.json.body);\n}\n\nfor (const [number, events] of [...issues].sort(([a], [b]) => a - b)) {\n  const approvalIndex = events.findLastIndex(event =>\n    (event.event === 'labeled' || event.event === 'unlabeled') && event.label?.name === 'Approved'\n  );\n  const approval = events[approvalIndex];\n  if (approval?.event !== 'labeled' || approval.actor?.login !== owner) continue;\n\n  // An approval must follow the latest entry into QA, even if both labels briefly coexist.\n  const latestQAEntry = events.findLastIndex(event =>\n    event.event === 'labeled' && event.label?.name === 'Your QA'\n  );\n  if (latestQAEntry > approvalIndex) continue;\n\n  const changes = events.slice(0, approvalIndex).filter(event =>\n    (event.event === 'labeled' || event.event === 'unlabeled') && statuses.includes(event.label?.name));\n  // GitHub may emit the Waiting removal before or after the Approved addition.\n  if (changes.at(-1)?.event === 'unlabeled' && changes.at(-1).label.name === 'Waiting for you' &&\n      changes.at(-1).created_at === approval.created_at) {\n    changes.pop();\n  }\n  const restartApprovalId = String(approval.id ?? '');\n  if (consumedRestarts.get(number)?.has(restartApprovalId)) continue;\n  const waiting = changes.at(-1);\n  if (waiting?.event === 'labeled' && waiting.label.name === 'Waiting for you') {\n    const recorded = recordedAnswers.get(waiting.id);\n    if (recorded?.row.issue_number === number) {\n      // A newer dispatch already consumed this approval.\n      if (dispatches.get(number).id !== recorded.row.id) continue;\n      return [{ json: { issue_number: number, branch: 'issue-' + number,\n        specification: recorded.answer.specification } }];\n    }\n  }\n\n  const specification = events.slice(0, approvalIndex).findLast(event =>\n    event.event === 'commented' && event.user?.login === owner &&\n    /^\\[AI-REFINEMENT\\](?:\\r?\\n|$)/.test(event.body ?? '')\n  );\n  // An edit after approval means the current text has not been approved.\n  if (Date.parse(specification?.updated_at) > Date.parse(approval.created_at)) continue;\n  const task = { issue_number: number, branch: 'issue-' + number, specification: specification?.body ?? '' };\n  const lastStatusAdded = changes.findLast(event => event.event === 'labeled');\n  const fromQA = lastStatusAdded?.label.name === 'Your QA';\n  if (fromQA || lastStatusAdded?.label.name === 'Stuck') {\n    const previous = dispatches.get(number);\n    if (!/^\\d+$/.test(restartApprovalId)) continue;\n    if (fromQA) {\n      // GitHub may record removal of Your QA before or after addition of Approved.\n      const lastQAChange = events.findLast(event => event.label?.name === 'Your QA' &&\n        (event.event === 'labeled' || event.event === 'unlabeled'));\n      if (lastQAChange?.event !== 'unlabeled') continue;\n    }\n    const eligibleRun = fromQA\n      ? previous?.status === 'Done' && previous.result_processed === true\n      : previous?.status === 'Stuck' ||\n        (['Done', 'Question'].includes(previous?.status) && previous.result_processed === true);\n    if (eligibleRun && /^[a-f0-9]{32}$/.test(previous.run_id ?? '')) {\n      task.restart_from = previous.run_id;\n      // Preserve an answer already incorporated into the last run if its refinement is unchanged.\n      if (task.specification && previous.specification?.startsWith(\n        task.specification + '\\n\\n## Afklaring til Coding Agent\\n'\n      )) task.specification = previous.specification;\n    } else if (!fromQA && previous?.status === 'Rejected') {\n      // A rejected HTTP request has no Run ID of its own.\n      if (previous.restart_from) task.restart_from = previous.restart_from;\n    } else if (fromQA || previous) continue;\n    task.restart_approval_id = restartApprovalId;\n  }\n  return [{ json: task }];\n}\nreturn [];"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -298,19 +298,15 @@
           "cachedResultName": "AI-Software-Factory",
           "cachedResultUrl": "https://github.com/Isabellabmj/AI-Software-Factory"
         },
-        "issueNumber": "={{ $json.issue_number }}",
+        "issueNumber": "={{ $json.body.number }}",
         "editFields": {
-          "labels": [
-            {
-              "label": "Building"
-            }
-          ]
+          "labels": "={{ [...$json.body.labels.map(label => label.name).filter(label => !['Ideas', 'Refining', 'Ready for approval', 'Approved', 'Building', 'Your QA', 'Waiting for you', 'Stuck', 'Done'].includes(label)), \"Building\"].map(label => ({ label })) }}"
         }
       },
       "type": "n8n-nodes-base.github",
       "typeVersion": 1.1,
       "position": [
-        1504,
+        1952,
         144
       ],
       "id": "650f6063-7c04-44f0-8b5b-f38b2ec4bd99",
@@ -694,7 +690,7 @@
           "conditions": [
             {
               "id": "2e848a92-4aad-4c1d-aec5-5ca6f714fd51",
-              "leftValue": "={{ $json.alreadyBuilding === true }}",
+              "leftValue": "={{ $(\"Prepare Dispatch\").first().json.alreadyBuilding === true }}",
               "rightValue": true,
               "operator": {
                 "type": "boolean",
@@ -710,7 +706,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.3,
       "position": [
-        1280,
+        1728,
         -48
       ],
       "id": "05a0d0e1-eab2-42a7-8bf4-210c698d5e45",
@@ -725,7 +721,7 @@
         "sendBody": true,
         "contentType": "raw",
         "rawContentType": "application/json",
-        "body": "={{ JSON.stringify({ issue_id: $(\"Prepare Dispatch\").first().json.issue_number, specification: $(\"Prepare Dispatch\").first().json.specification, restart_from: $(\"Prepare Dispatch\").first().json.restart_from ?? undefined }) }}",
+        "body": "={{ JSON.stringify({ issue_id: $(\"Prepare Dispatch\").first().json.issue_number, specification: $(\"Prepare Dispatch\").first().json.specification, restart_from: $(\"Prepare Dispatch\").first().json.restart_from ?? undefined, recover_only: $json.body?.state === \"closed\" ? true : undefined }) }}",
         "options": {
           "redirect": {
             "redirect": {
@@ -744,7 +740,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1728,
+        2624,
         -48
       ],
       "id": "d2106a54-eb2f-4a6f-ab12-b7bc7453abb4",
@@ -758,12 +754,12 @@
     },
     {
       "parameters": {
-        "jsCode": "const { statusCode, body } = $input.first().json;\nconst task = $('Prepare Dispatch').first().json;\nif ((statusCode === 200 || statusCode === 202) &&\n    /^[a-f0-9]{32}$/.test(body?.run_id ?? '') &&\n    body.issue_id === task.issue_number && body.branch === task.branch &&\n    ['Queued', 'Running', 'Done', 'Question', 'Stuck'].includes(body.status)) {\n  return [{ json: { id: task.id, accepted: true, run_id: body.run_id, status: body.status } }];\n}\n\nconst alreadyDone = statusCode === 409 && body?.error === 'This issue already has a Done result';\nconst invalidRestart = statusCode === 409 && ['Restart must reference the latest eligible run',\n  'Restart does not match the recorded submission'].includes(body?.error);\nif (!alreadyDone && !invalidRestart && !(statusCode >= 400 && statusCode < 500 &&\n    ![408, 409, 425, 429].includes(statusCode))) return [];\n\nlet reason = 'Runneren afviste forespørgslen permanent (HTTP ' + statusCode + ').';\nif ([400, 413, 415, 422].includes(statusCode)) {\n  reason = 'Runneren afviste specifikationen eller forespørgslens format (HTTP ' + statusCode + ').';\n}\nif ([401, 403].includes(statusCode)) {\n  reason = 'Runneren afviste godkendelsen (HTTP ' + statusCode + '). Kontrollér n8n-credentialen Software Factory - Runner.';\n}\nif (alreadyDone) reason = 'Runneren har allerede et Done-resultat for dette issue.';\nif (invalidRestart) reason = 'Runneren afviste genstarten for den angivne tidligere k?rsel.';\nreturn [{ json: { id: task.id, accepted: false, rejection_reason: reason } }];"
+        "jsCode": "const { statusCode, body } = $input.first().json;\nconst task = $('Prepare Dispatch').first().json;\nconst recoverOnly = $('Refresh Issue Before Runner').first().json.body?.state === 'closed';\nif ((statusCode === 200 || (!recoverOnly && statusCode === 202)) &&\n    /^[a-f0-9]{32}$/.test(body?.run_id ?? '') &&\n    body.issue_id === task.issue_number && body.branch === task.branch &&\n    ['Queued', 'Running', 'Done', 'Question', 'Stuck'].includes(body.status)) {\n  return [{ json: { id: task.id, accepted: true, run_id: body.run_id, status: body.status } }];\n}\n\nif (recoverOnly) {\n  // Only an explicit lookup miss can discard a pending dispatch.\n  return statusCode === 404 && body?.error === 'No matching submission'\n    ? [{ json: { id: task.id, recoveryMiss: true } }]\n    : [];\n}\n\nconst alreadyDone = statusCode === 409 && body?.error === 'This issue already has a Done result';\nconst invalidRestart = statusCode === 409 && ['Restart must reference the latest eligible run',\n  'Restart does not match the recorded submission'].includes(body?.error);\nif (!alreadyDone && !invalidRestart && !(statusCode >= 400 && statusCode < 500 &&\n    ![408, 409, 425, 429].includes(statusCode))) return [];\n\nlet reason = 'Runneren afviste forespørgslen permanent (HTTP ' + statusCode + ').';\nif ([400, 413, 415, 422].includes(statusCode)) {\n  reason = 'Runneren afviste specifikationen eller forespørgslens format (HTTP ' + statusCode + ').';\n}\nif ([401, 403].includes(statusCode)) {\n  reason = 'Runneren afviste godkendelsen (HTTP ' + statusCode + '). Kontrollér n8n-credentialen Software Factory - Runner.';\n}\nif (alreadyDone) reason = 'Runneren har allerede et Done-resultat for dette issue.';\nif (invalidRestart) reason = 'Runneren afviste genstarten for den angivne tidligere k?rsel.';\nreturn [{ json: { id: task.id, accepted: false, rejection_reason: reason } }];"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1952,
+        2848,
         -48
       ],
       "id": "56efb192-c7c2-486c-b212-a1ad2f2227d2",
@@ -797,7 +793,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.3,
       "position": [
-        2176,
+        3184,
         -48
       ],
       "id": "db93052c-b83d-47a6-aa89-1b140ba30207",
@@ -936,7 +932,7 @@
       "type": "n8n-nodes-base.dataTable",
       "typeVersion": 1,
       "position": [
-        2400,
+        3296,
         -144
       ],
       "id": "09dedc0c-9a60-459f-afd1-3f89418afb99",
@@ -1075,7 +1071,7 @@
       "type": "n8n-nodes-base.dataTable",
       "typeVersion": 1,
       "position": [
-        2400,
+        3296,
         144
       ],
       "id": "1167d98a-39ec-4c30-b45b-0bfc1815cbe6",
@@ -1088,7 +1084,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        2624,
+        3520,
         144
       ],
       "id": "c08f4ebf-19b5-4401-a5f4-245edfeec39c",
@@ -1113,17 +1109,13 @@
         },
         "issueNumber": "={{ $(\"Prepare Rejection\").first().json.issue_number }}",
         "editFields": {
-          "labels": [
-            {
-              "label": "Stuck"
-            }
-          ]
+          "labels": "={{ [...$json.body.labels.map(label => label.name).filter(label => !['Ideas', 'Refining', 'Ready for approval', 'Approved', 'Building', 'Your QA', 'Waiting for you', 'Stuck', 'Done'].includes(label)), \"Stuck\"].map(label => ({ label })) }}"
         }
       },
       "type": "n8n-nodes-base.github",
       "typeVersion": 1.1,
       "position": [
-        2848,
+        4192,
         144
       ],
       "id": "bc0a4477-4e19-4dad-9665-45572a2deab7",
@@ -1159,7 +1151,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        3072,
+        4416,
         144
       ],
       "id": "d767fd12-24b2-4cf1-adaf-756c6b1c9147",
@@ -1177,7 +1169,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        3296,
+        4640,
         144
       ],
       "id": "390b1dd3-fd82-421c-804a-1065e559a2d8",
@@ -1211,7 +1203,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.3,
       "position": [
-        3520,
+        4864,
         144
       ],
       "id": "94fc8829-1488-4cd3-951b-6d75f07e6ba2",
@@ -1240,7 +1232,7 @@
       "type": "n8n-nodes-base.github",
       "typeVersion": 1.1,
       "position": [
-        3744,
+        5088,
         48
       ],
       "id": "551cec0a-f0b1-49f6-a006-0ae38159b3d1",
@@ -1383,7 +1375,7 @@
       "type": "n8n-nodes-base.dataTable",
       "typeVersion": 1,
       "position": [
-        3968,
+        5312,
         144
       ],
       "id": "0a43108e-eef4-4a79-8801-470ffef39bb7",
@@ -1408,6 +1400,367 @@
       "id": "fa5cc398-5105-42e3-99f6-eb37c17c11a4",
       "name": "Read Dispatch History",
       "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "url": "={{ $(\"Acquire Task Lock\").first().json.owner === String($execution.id) ? (\"https://api.github.com/repos/Isabellabmj/AI-Software-Factory/issues/\" + $(\"Prepare Dispatch\").first().json.issue_number) : (() => { throw new Error(\"Run the workflow from its trigger to acquire the task lock\"); })() }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1280,
+        -48
+      ],
+      "id": "4b7bae32-e098-4af1-84eb-e60a48414e2e",
+      "name": "Refresh Dispatch Issue",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "987d6157-0935-4d42-8a48-b95fea526394",
+              "leftValue": "={{ $json.body.state === \"open\" && !$json.body.pull_request && $json.body.user?.login === \"Isabellabmj\" && !$json.body.labels.some(label => label.name === \"Done\") && $json.body.labels.some(label => label.name === \"Approved\" || label.name === \"Building\") }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1504,
+        -48
+      ],
+      "id": "54868c36-ed6b-4185-9324-70be0044992b",
+      "name": "Can Prepare Open Issue"
+    },
+    {
+      "parameters": {
+        "url": "={{ $(\"Acquire Task Lock\").first().json.owner === String($execution.id) ? (\"https://api.github.com/repos/Isabellabmj/AI-Software-Factory/issues/\" + $(\"Prepare Dispatch\").first().json.issue_number) : (() => { throw new Error(\"Run the workflow from its trigger to acquire the task lock\"); })() }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2176,
+        -48
+      ],
+      "id": "8662c8e7-c745-4431-ba72-b4957ea627d7",
+      "name": "Refresh Issue Before Runner",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "987d6157-0935-4d42-8a48-b95fea526394",
+              "leftValue": "={{ !$json.body.pull_request && $json.body.user?.login === \"Isabellabmj\" && ($json.body.state === \"closed\" || ($json.body.state === \"open\" && $json.body.labels.some(label => label.name === \"Building\") && !$json.body.labels.some(label => label.name === \"Done\"))) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        2400,
+        -48
+      ],
+      "id": "0581b7bc-e31b-4748-85ca-e5f6854239d4",
+      "name": "Can Submit or Recover Dispatch"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "value": "factory_runner_tasks",
+          "mode": "name"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyValue": "={{ $(\"Prepare Dispatch\").first().json.id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "Rejected"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "issue_number",
+              "displayName": "issue_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "branch",
+              "displayName": "branch",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "specification",
+              "displayName": "specification",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "run_id",
+              "displayName": "run_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "rejection_reason",
+              "displayName": "rejection_reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "result_processed",
+              "displayName": "result_processed",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "resume_answer",
+              "displayName": "resume_answer",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "restart_from",
+              "displayName": "restart_from",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            },
+            {
+              "id": "restart_approval_id",
+              "displayName": "restart_approval_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        2624,
+        336
+      ],
+      "id": "f57b75d7-7675-4b77-b697-b5bd5d182da2",
+      "name": "Finish Skipped Dispatch"
+    },
+    {
+      "parameters": {
+        "url": "={{ $(\"Acquire Task Lock\").first().json.owner === String($execution.id) ? (\"https://api.github.com/repos/Isabellabmj/AI-Software-Factory/issues/\" + $(\"Prepare Rejection\").first().json.issue_number) : (() => { throw new Error(\"Run the workflow from its trigger to acquire the task lock\"); })() }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3744,
+        144
+      ],
+      "id": "69cbe190-d34d-46bd-b58c-7aae18ab1d26",
+      "name": "Refresh Rejected Issue",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "987d6157-0935-4d42-8a48-b95fea526394",
+              "leftValue": "={{ $json.body.state === \"open\" && !$json.body.pull_request && $json.body.user?.login === \"Isabellabmj\" && $json.body.labels.some(label => label.name === \"Building\" || label.name === \"Stuck\") && !$json.body.labels.some(label => label.name === \"Done\") }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        3968,
+        144
+      ],
+      "id": "3f14561e-d7a1-462a-8d20-8a965dcfb74b",
+      "name": "Can Mark Open Issue Stuck"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "0ada89f1-0b67-48f0-a555-3799ecaa67db",
+              "leftValue": "={{ $json.recoveryMiss === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        3072,
+        -48
+      ],
+      "id": "e045f580-cfba-4644-9149-30ca2df0109f",
+      "name": "Is Recovery Miss"
     }
   ],
   "pinData": {},
@@ -1600,7 +1953,7 @@
       "main": [
         [
           {
-            "node": "Already Building",
+            "node": "Refresh Dispatch Issue",
             "type": "main",
             "index": 0
           }
@@ -1611,7 +1964,7 @@
       "main": [
         [
           {
-            "node": "Submit to Runner",
+            "node": "Refresh Issue Before Runner",
             "type": "main",
             "index": 0
           }
@@ -1629,7 +1982,7 @@
       "main": [
         [
           {
-            "node": "Submit to Runner",
+            "node": "Refresh Issue Before Runner",
             "type": "main",
             "index": 0
           }
@@ -1651,7 +2004,7 @@
       "main": [
         [
           {
-            "node": "Runner Accepted",
+            "node": "Is Recovery Miss",
             "type": "main",
             "index": 0
           }
@@ -1691,7 +2044,7 @@
       "main": [
         [
           {
-            "node": "Set Stuck",
+            "node": "Refresh Rejected Issue",
             "type": "main",
             "index": 0
           }
@@ -1776,6 +2129,111 @@
         [
           {
             "node": "Get Approved Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Refresh Dispatch Issue": {
+      "main": [
+        [
+          {
+            "node": "Can Prepare Open Issue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Can Prepare Open Issue": {
+      "main": [
+        [
+          {
+            "node": "Already Building",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Refresh Issue Before Runner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Refresh Issue Before Runner": {
+      "main": [
+        [
+          {
+            "node": "Can Submit or Recover Dispatch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Refresh Rejected Issue": {
+      "main": [
+        [
+          {
+            "node": "Can Mark Open Issue Stuck",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Can Mark Open Issue Stuck": {
+      "main": [
+        [
+          {
+            "node": "Set Stuck",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Finish Rejection",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Can Submit or Recover Dispatch": {
+      "main": [
+        [
+          {
+            "node": "Submit to Runner",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Finish Skipped Dispatch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Recovery Miss": {
+      "main": [
+        [
+          {
+            "node": "Finish Skipped Dispatch",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Runner Accepted",
             "type": "main",
             "index": 0
           }

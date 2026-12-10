@@ -217,15 +217,15 @@
           "cachedResultName": "AI-Software-Factory",
           "cachedResultUrl": "https://github.com/Isabellabmj/AI-Software-Factory"
         },
-        "issueNumber": "={{ $json.number }}",
+        "issueNumber": "={{ $json.body.number }}",
         "editFields": {
-          "labels": "={{ [...$json.otherLabels, \"Refining\"].map(label => ({ label })) }}"
+          "labels": "={{ [...$json.body.labels.map(label => label.name).filter(label => !['Ideas', 'Refining', 'Ready for approval', 'Approved', 'Building', 'Your QA', 'Waiting for you', 'Stuck', 'Done'].includes(label)), \"Refining\"].map(label => ({ label })) }}"
         }
       },
       "type": "n8n-nodes-base.github",
       "typeVersion": 1.1,
       "position": [
-        1128,
+        1576,
         -96
       ],
       "id": "ccd14e57-01ec-49a7-90c3-9ebbaed18075",
@@ -254,7 +254,7 @@
       "type": "@n8n/n8n-nodes-langchain.chainLlm",
       "typeVersion": 1.9,
       "position": [
-        1352,
+        1800,
         -96
       ],
       "id": "43ecd3e5-e8fe-4789-b794-418d6281606a",
@@ -275,7 +275,7 @@
       "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
       "typeVersion": 1.3,
       "position": [
-        1352,
+        1800,
         112
       ],
       "id": "f6cbebbe-bf57-4106-a3ae-e0f3510a04bb",
@@ -310,7 +310,7 @@
       "type": "n8n-nodes-base.github",
       "typeVersion": 1.1,
       "position": [
-        1688,
+        2136,
         -96
       ],
       "id": "75eeca4a-9412-4734-a353-9efc5b4a7e0c",
@@ -341,15 +341,15 @@
           "cachedResultName": "AI-Software-Factory",
           "cachedResultUrl": "https://github.com/Isabellabmj/AI-Software-Factory"
         },
-        "issueNumber": "={{ $(\"Prepare Refinement\").item.json.number }}",
+        "issueNumber": "={{ $json.body.number }}",
         "editFields": {
-          "labels": "={{ [...$(\"Prepare Refinement\").item.json.otherLabels, \"Ready for approval\"].map(label => ({ label })) }}"
+          "labels": "={{ [...$json.body.labels.map(label => label.name).filter(label => !['Ideas', 'Refining', 'Ready for approval', 'Approved', 'Building', 'Your QA', 'Waiting for you', 'Stuck', 'Done'].includes(label)), \"Ready for approval\"].map(label => ({ label })) }}"
         }
       },
       "type": "n8n-nodes-base.github",
       "typeVersion": 1.1,
       "position": [
-        1912,
+        2808,
         -96
       ],
       "id": "1cfc9603-3365-46f5-ab6e-996d5e7af153",
@@ -483,15 +483,15 @@
           "cachedResultName": "AI-Software-Factory",
           "cachedResultUrl": "https://github.com/Isabellabmj/AI-Software-Factory"
         },
-        "issueNumber": "={{ $(\"Prepare Refinement\").item.json.number }}",
+        "issueNumber": "={{ $json.body.number }}",
         "editFields": {
-          "labels": "={{ [...$(\"Prepare Refinement\").item.json.otherLabels, $(\"Prepare Refinement\").item.json.previousStatus].map(label => ({ label })) }}"
+          "labels": "={{ [...$json.body.labels.map(label => label.name).filter(label => !['Ideas', 'Refining', 'Ready for approval', 'Approved', 'Building', 'Your QA', 'Waiting for you', 'Stuck', 'Done'].includes(label)), $(\"Prepare Refinement\").item.json.previousStatus].map(label => ({ label })) }}"
         }
       },
       "type": "n8n-nodes-base.github",
       "typeVersion": 1.1,
       "position": [
-        1912,
+        2808,
         144
       ],
       "id": "5e4848a2-60d6-468c-ae98-03af15489228",
@@ -722,15 +722,15 @@
           "cachedResultName": "AI-Software-Factory",
           "cachedResultUrl": "https://github.com/Isabellabmj/AI-Software-Factory"
         },
-        "issueNumber": "={{ $(\"Plan Answer\").all().find(item => item.json.id === $json.id).json.number }}",
+        "issueNumber": "={{ $json.body.number }}",
         "editFields": {
-          "labels": "={{ $(\"Plan Answer\").all().find(item => item.json.id === $json.id).json.labels.map(label => ({ label })) }}"
+          "labels": "={{ [...$json.body.labels.map(label => label.name).filter(label => !['Ideas', 'Refining', 'Ready for approval', 'Approved', 'Building', 'Your QA', 'Waiting for you', 'Stuck', 'Done'].includes(label)), \"Approved\"].map(label => ({ label })) }}"
         }
       },
       "type": "n8n-nodes-base.github",
       "typeVersion": 1.1,
       "position": [
-        1576,
+        2024,
         448
       ],
       "id": "84328639-4af4-4d14-92d0-03ababfa1112",
@@ -742,6 +742,258 @@
         }
       },
       "retryOnFail": true
+    },
+    {
+      "parameters": {
+        "url": "={{ $(\"Acquire Task Lock\").first().json.owner === String($execution.id) ? (\"https://api.github.com/repos/Isabellabmj/AI-Software-Factory/issues/\" + $json.number) : (() => { throw new Error(\"Run the workflow from its trigger to acquire the task lock\"); })() }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1128,
+        -96
+      ],
+      "id": "b8bffa6c-3ba5-4e21-aef7-662f58a79f90",
+      "name": "Refresh Issue Before Refining",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "987d6157-0935-4d42-8a48-b95fea526394",
+              "leftValue": "={{ $json.body.state === \"open\" && !$json.body.pull_request && $json.body.user?.login === \"Isabellabmj\" && $json.body.labels.some(label => label.name === $(\"Prepare Refinement\").item.json.previousStatus) && !$json.body.labels.some(label => label.name === \"Done\") }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1352,
+        -96
+      ],
+      "id": "259eb119-1c37-4dca-84b7-a03a563092d0",
+      "name": "Can Mark Issue Refining"
+    },
+    {
+      "parameters": {
+        "url": "={{ $(\"Acquire Task Lock\").first().json.owner === String($execution.id) ? (\"https://api.github.com/repos/Isabellabmj/AI-Software-Factory/issues/\" + $(\"Prepare Refinement\").item.json.number) : (() => { throw new Error(\"Run the workflow from its trigger to acquire the task lock\"); })() }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2360,
+        -96
+      ],
+      "id": "e297f38d-c4c5-41fd-93bd-7cd7676a85ab",
+      "name": "Refresh Refined Issue",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "987d6157-0935-4d42-8a48-b95fea526394",
+              "leftValue": "={{ $json.body.state === \"open\" && !$json.body.pull_request && $json.body.user?.login === \"Isabellabmj\" && $json.body.labels.some(label => label.name === \"Refining\") && !$json.body.labels.some(label => label.name === \"Done\") }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        2584,
+        -96
+      ],
+      "id": "d11220bf-1ee1-4bad-bccf-aaecd32f91cc",
+      "name": "Can Mark Open Issue Ready"
+    },
+    {
+      "parameters": {
+        "url": "={{ $(\"Acquire Task Lock\").first().json.owner === String($execution.id) ? (\"https://api.github.com/repos/Isabellabmj/AI-Software-Factory/issues/\" + $(\"Prepare Refinement\").item.json.number) : (() => { throw new Error(\"Run the workflow from its trigger to acquire the task lock\"); })() }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2360,
+        144
+      ],
+      "id": "2cea800b-c913-4519-89ad-6a42b7d34fba",
+      "name": "Refresh Failed Refinement Issue",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "987d6157-0935-4d42-8a48-b95fea526394",
+              "leftValue": "={{ $json.body.state === \"open\" && !$json.body.pull_request && $json.body.user?.login === \"Isabellabmj\" && $json.body.labels.some(label => label.name === \"Refining\") && !$json.body.labels.some(label => label.name === \"Done\") }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        2584,
+        144
+      ],
+      "id": "a4ba5166-7278-4a80-aad5-7689b1e658ce",
+      "name": "Can Restore Open Issue"
+    },
+    {
+      "parameters": {
+        "url": "={{ $(\"Acquire Task Lock\").first().json.owner === String($execution.id) ? (\"https://api.github.com/repos/Isabellabmj/AI-Software-Factory/issues/\" + $(\"Plan Answer\").all().find(item => item.json.id === $json.id).json.number) : (() => { throw new Error(\"Run the workflow from its trigger to acquire the task lock\"); })() }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1576,
+        448
+      ],
+      "id": "804e41ea-c407-47d9-8756-6ff34ece0ef0",
+      "name": "Refresh Answered Issue",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "987d6157-0935-4d42-8a48-b95fea526394",
+              "leftValue": "={{ $json.body.state === \"open\" && !$json.body.pull_request && $json.body.user?.login === \"Isabellabmj\" && $json.body.labels.some(label => label.name === \"Waiting for you\") && !$json.body.labels.some(label => label.name === \"Done\") }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1800,
+        448
+      ],
+      "id": "bc40eac8-27f7-458f-9cdd-3599fd6ef69c",
+      "name": "Can Approve Open Issue"
     }
   ],
   "pinData": {},
@@ -812,7 +1064,7 @@
         ],
         [
           {
-            "node": "Restore Previous Status",
+            "node": "Refresh Failed Refinement Issue",
             "type": "main",
             "index": 0
           }
@@ -823,14 +1075,14 @@
       "main": [
         [
           {
-            "node": "Set Ready for approval",
+            "node": "Refresh Refined Issue",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Restore Previous Status",
+            "node": "Refresh Failed Refinement Issue",
             "type": "main",
             "index": 0
           }
@@ -874,7 +1126,7 @@
       "main": [
         [
           {
-            "node": "Set Refining",
+            "node": "Refresh Issue Before Refining",
             "type": "main",
             "index": 0
           }
@@ -955,7 +1207,7 @@
       "main": [
         [
           {
-            "node": "Approve Answered Task",
+            "node": "Refresh Answered Issue",
             "type": "main",
             "index": 0
           }
@@ -973,11 +1225,103 @@
       "main": [
         [
           {
-            "node": "Approve Answered Task",
+            "node": "Refresh Answered Issue",
             "type": "main",
             "index": 0
           }
         ]
+      ]
+    },
+    "Refresh Issue Before Refining": {
+      "main": [
+        [
+          {
+            "node": "Can Mark Issue Refining",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Can Mark Issue Refining": {
+      "main": [
+        [
+          {
+            "node": "Set Refining",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Refresh Refined Issue": {
+      "main": [
+        [
+          {
+            "node": "Can Mark Open Issue Ready",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Can Mark Open Issue Ready": {
+      "main": [
+        [
+          {
+            "node": "Set Ready for approval",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Refresh Failed Refinement Issue": {
+      "main": [
+        [
+          {
+            "node": "Can Restore Open Issue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Can Restore Open Issue": {
+      "main": [
+        [
+          {
+            "node": "Restore Previous Status",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Refresh Answered Issue": {
+      "main": [
+        [
+          {
+            "node": "Can Approve Open Issue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Can Approve Open Issue": {
+      "main": [
+        [
+          {
+            "node": "Approve Answered Task",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
       ]
     }
   },

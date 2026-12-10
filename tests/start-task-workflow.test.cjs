@@ -18,7 +18,7 @@ function evaluate(expression, json, dispatch) {
   );
 }
 
-const issue = { number: 12, user: { login: owner } };
+const issue = { number: 12, state: 'open', user: { login: owner } };
 const comment = (body, login = owner, updated_at) => ({ event: 'commented', body, user: { login }, updated_at });
 const approval = (login = owner, event = 'labeled') => ({
   event, label: { name: 'Approved' }, actor: { login }, created_at: '2026-12-01T10:00:00Z',
@@ -86,7 +86,10 @@ test('skips unauthorized approvals, withdrawn approvals, edited specifications a
 const pending = { id: 7, issue_number: 12, branch: 'issue-12', specification: latest, status: 'Pending' };
 const dispatchLookup = { first: () => item(pending) };
 const runId = 'a'.repeat(32);
-const classify = response => run('Classify Runner Response', [response], { 'Prepare Dispatch': dispatchLookup });
+const classify = (response, state = 'open') => run('Classify Runner Response', [response], {
+  'Prepare Dispatch': dispatchLookup,
+  'Refresh Issue Before Runner': { first: () => item({ body: { state } }) },
+});
 
 for (const [label, status] of [['Stuck', 'Stuck'], ['Your QA', 'Done']]) {
   test(`a fresh manual ${label} approval inserts a separate dispatch with an idempotent restart body`, () => {
@@ -161,8 +164,13 @@ test('persisted dispatch is replayed byte for byte, including when its issue is 
   assert.deepEqual(next('Has Unfinished Dispatch'), ['Resume Rejection']);
   assert.deepEqual(next('Resume Rejection', 1), ['Check Building on Retry']);
   assert.deepEqual(next('Allow Retry for Same Issue'), ['Prepare Dispatch']);
-  assert.deepEqual(next('Already Building'), ['Submit to Runner']);
-  assert.deepEqual(next('Set Building'), ['Submit to Runner']);
+  assert.deepEqual(next('Prepare Dispatch'), ['Refresh Dispatch Issue']);
+  assert.deepEqual(next('Refresh Dispatch Issue'), ['Can Prepare Open Issue']);
+  assert.deepEqual(next('Can Prepare Open Issue'), ['Already Building']);
+  assert.deepEqual(next('Already Building'), ['Refresh Issue Before Runner']);
+  assert.deepEqual(next('Set Building'), ['Refresh Issue Before Runner']);
+  assert.deepEqual(next('Refresh Issue Before Runner'), ['Can Submit or Recover Dispatch']);
+  assert.deepEqual(next('Can Submit or Recover Dispatch'), ['Submit to Runner']);
   const persisted = JSON.parse(JSON.stringify(pending));
   assert.deepEqual(run('Check Unfinished Dispatch', [persisted]), [item(pending)]);
   assert.throws(() => run('Check Unfinished Dispatch', [pending, pending]), /exactly one/);
@@ -213,7 +221,9 @@ test('permanent errors persist a safe reason before setting Stuck and commenting
   assert.deepEqual(next('Runner Accepted', 1), ['Store Rejection']);
   assert.deepEqual(next('Store Rejection'), ['Prepare Rejection']);
   assert.deepEqual(next('Resume Rejection'), ['Prepare Rejection']);
-  assert.deepEqual(next('Prepare Rejection'), ['Set Stuck']);
+  assert.deepEqual(next('Prepare Rejection'), ['Refresh Rejected Issue']);
+  assert.deepEqual(next('Refresh Rejected Issue'), ['Can Mark Open Issue Stuck']);
+  assert.deepEqual(next('Can Mark Open Issue Stuck'), ['Set Stuck']);
   const task = { ...pending, status: 'Rejecting', rejection_reason: 'Runneren afviste specifikationen.' };
   const upstream = { 'Prepare Rejection': { first: () => item(task) } };
   const [uncommented] = run('Find Rejection Comment', [{ body: [] }], upstream);
@@ -221,4 +231,51 @@ test('permanent errors persist a safe reason before setting Stuck and commenting
   const [commented] = run('Find Rejection Comment', [{ body: [comment(uncommented.json.body)] }], upstream);
   assert.equal(commented.json.commented, true);
   assert.deepEqual(next('Needs Rejection Comment', 1), ['Finish Rejection']);
+});
+
+test('closed issues are skipped at selection, dispatch and rejection', () => {
+  const closed = { ...issue, state: 'closed' };
+  assert.deepEqual(select([[comment(latest), approval()]], [closed]), []);
+  for (const [gate, expectedStatus, skip] of [
+    ['Can Prepare Open Issue', 'Approved', 'Refresh Issue Before Runner'],
+    ['Can Mark Open Issue Stuck', 'Building', 'Finish Rejection'],
+  ]) {
+    const [condition] = node(gate).parameters.conditions.conditions;
+    const body = { ...issue, labels: [{ name: expectedStatus }, { name: 'bug' }] };
+    assert.equal(evaluate(condition.leftValue, { body }), true);
+    assert.equal(evaluate(condition.leftValue, { body: { ...body, state: 'closed' } }), false);
+    assert.equal(evaluate(condition.leftValue, { body: { ...body, labels: [...body.labels, { name: 'Done' }] } }), false);
+    assert.deepEqual(next(gate, 1), [skip]);
+  }
+  for (const name of ['Set Building', 'Set Stuck']) {
+    assert.deepEqual(Object.keys(node(name).parameters.editFields), ['labels']);
+  }
+  assert.equal(node('Finish Skipped Dispatch').parameters.columns.value.status, 'Rejected');
+  assert.deepEqual(next('Finish Skipped Dispatch'), []);
+});
+
+test('a pending dispatch on a closed issue can only recover an existing Runner submission', () => {
+  const building = { ...issue, labels: [{ name: 'Building' }] };
+  const closed = { ...building, state: 'closed', labels: [{ name: 'Done' }] };
+  const gate = node('Can Submit or Recover Dispatch').parameters.conditions.conditions[0];
+  const request = node('Submit to Runner').parameters.body;
+  assert.equal(evaluate(gate.leftValue, { body: building }), true);
+  assert.equal(evaluate(gate.leftValue, { body: { ...building, labels: closed.labels } }), false);
+  assert.equal(evaluate(gate.leftValue, { body: closed }), true);
+  assert.equal(evaluate(gate.leftValue, { body: { ...closed, user: { login: 'other' } } }), false);
+  assert.deepEqual(JSON.parse(evaluate(request, { body: closed }, { ...pending, restart_from: runId })), {
+    issue_id: 12, specification: latest, restart_from: runId, recover_only: true,
+  });
+  assert.deepEqual(next('Can Submit or Recover Dispatch', 1), ['Finish Skipped Dispatch']);
+  assert.deepEqual(next('Classify Runner Response'), ['Is Recovery Miss']);
+  assert.deepEqual(next('Is Recovery Miss'), ['Finish Skipped Dispatch']);
+  assert.deepEqual(next('Is Recovery Miss', 1), ['Runner Accepted']);
+  const found = { run_id: runId, issue_id: 12, branch: 'issue-12', status: 'Done' };
+  assert.deepEqual(classify({ statusCode: 200, body: found }, 'closed'),
+    [item({ id: pending.id, accepted: true, run_id: runId, status: 'Done' })]);
+  assert.deepEqual(classify({ statusCode: 404, body: { error: 'No matching submission' } }, 'closed'),
+    [item({ id: pending.id, recoveryMiss: true })]);
+  for (const statusCode of [202, 400, 401, 404, 409, 503]) {
+    assert.deepEqual(classify({ statusCode, body: found }, 'closed'), []);
+  }
 });
