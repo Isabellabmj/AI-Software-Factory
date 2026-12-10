@@ -129,6 +129,50 @@ for (const [label, status] of [['Stuck', 'Stuck'], ['Your QA', 'Done']]) {
   });
 }
 
+test('issue #38 restarts the latest Done run after refinement and two rejected dispatches', () => {
+  const secondRunId = 'b'.repeat(32);
+  const firstRun = { ...pending, specification: first, status: 'Done', run_id: runId, result_processed: true };
+  const secondRun = { ...firstRun, id: 8, run_id: secondRunId, restart_from: runId, restart_approval_id: '297' };
+  const rejected = [
+    { ...pending, id: 9, status: 'Rejected', run_id: null, restart_from: secondRunId, restart_approval_id: '298' },
+    { ...pending, id: 10, status: 'Rejected', run_id: null, restart_from: null, restart_approval_id: '299' },
+  ];
+  const history = [rejected[1], firstRun, rejected[0], secondRun];
+  const originalHistory = structuredClone(history);
+  const qa = { ...approval(), label: { name: 'Your QA' } };
+  const stuck = { ...approval(), label: { name: 'Stuck' } };
+  const ready = { ...approval(), label: { name: 'Ready for approval' } };
+  const removal = event => ({ ...event, event: 'unlabeled' });
+  const newApproval = { ...approval(), id: 300 };
+  const refined = [comment(first), qa, removal(qa), comment(latest), ready, removal(ready)];
+  const [cleanRestart] = select([[...refined, newApproval]], [issue], [firstRun, secondRun]);
+  assert.equal(cleanRestart.json.restart_from, secondRunId);
+
+  for (const timeline of [refined, [...refined, stuck, removal(stuck)]]) {
+    const [selected] = select([[...timeline, newApproval]], [issue], history);
+    assert.deepEqual(selected, cleanRestart);
+    assert.equal(selected.json.restart_approval_id, '300');
+    const insert = node('Persist Dispatch').parameters;
+    assert.equal(insert.operation ?? 'insert', 'insert');
+    const dispatch = { id: 11, ...Object.fromEntries(Object.entries(insert.columns.value)
+      .map(([key, value]) => [key, value.startsWith('={{') ? evaluate(value, selected.json) : value])) };
+    assert.deepEqual(JSON.parse(evaluate(node('Submit to Runner').parameters.body, {}, dispatch)), {
+      issue_id: 12, specification: latest, restart_from: secondRunId,
+    });
+    for (const id of [297, 298, 299]) {
+      assert.deepEqual(select([[...timeline, { ...newApproval, id }]], [issue], history), []);
+    }
+    assert.deepEqual(select([[...timeline, newApproval]], [issue], [...history, dispatch]), []);
+  }
+  const qaReapproval = [...refined, qa, removal(qa), newApproval];
+  assert.deepEqual(select([qaReapproval], [issue], history), [cleanRestart]);
+  const unprocessed = { ...secondRun, result_processed: false };
+  for (const timeline of [[...refined, newApproval], qaReapproval]) {
+    assert.deepEqual(select([timeline], [issue], [...rejected, firstRun, unprocessed]), []);
+  }
+  assert.deepEqual(history, originalHistory);
+});
+
 test('QA reapproval waits for label removal and the previous Done result to be processed', () => {
   const prior = { ...pending, status: 'Done', run_id: runId, result_processed: true };
   const qa = { ...approval(), label: { name: 'Your QA' } };
