@@ -25,3 +25,14 @@ OPTIONAL MATCH (t)-[:CHANGED]->(f:File)
 OPTIONAL MATCH (f)<-[:CHANGED]-(other:Task) WHERE other <> t
 RETURN t.title, t.description, t.status, f.path, collect(other.issueNumber) AS relatedIssues
 ```
+
+## Coding Agent og MCP
+
+1. Importér [Search Past Tasks](../workflows/search-past-tasks-workflow.json) i samme n8n-projekt som MCP-serveren. Vælg OpenAI-kontoen og en separat HTTP Basic Auth-konto med kun læseadgang til factorymemory. Kontrollér Neo4j-adressen som ovenfor.
+2. Importér [Task Memory MCP](../workflows/task-memory-mcp-workflow.json). Vælg det importerede Search Past Tasks i search_past_tasks, hvis n8n tildelte et nyt workflow-id. Bevar query som modelstyret tekst. Opret et Bearer Auth-login med et unikt tilfældigt token på MCP Server Trigger. Aktivér serveren og kopiér produktions-URL'en til Streamable HTTP.
+3. Angiv RUNNER_MEMORY_MCP_URL med produktions-URL'en. HTTP er kun tilladt for localhost og 127.0.0.1, fx http://localhost:5678/mcp/task-memory. Alle andre værter kræver HTTPS. Angiv RUNNER_MEMORY_MCP_TOKEN med selve tokenet uden Bearer-præfiks i Runner-tjenestens miljø. Genstart Runner. Hold tokenet ude af repository, issues og kommandolinjer. Uden begge værdier fortsætter Runner som hidtil. Kun Codex får tokenet, og det filtreres fra agentens shell. Netværksadgang i sandboxen forbliver slået fra.
+4. Agenten vælger selv, om den vil sende en kort beskrivelse uden følsomme oplysninger. Opslaget returnerer op til fem resultater med score på mindst 0,35. Hvert resultat viser op til 2000 tegn af beskrivelsen, 50 filer, relaterede issue-numre fra op til 100 forbindelser via fælles filer samt ti spørgsmål og ti afvisninger på op til 500 tegn hver.
+
+### Kontrol efter installation
+
+Brug en MCP-klient med produktions-URL'en. Prøv initialize uden token og med et forkert token. Begge skal afvises før værktøjet kan kaldes. Gentag med korrekt Bearer-token og kontrollér, at tools/list kun viser search_past_tasks. Kald tools/call med navnet search_past_tasks og arguments sat til `{"query":"nulstil adgangskode"}`. Sammenlign resultatet med kendte Done-issues og Cypher-opslaget ovenfor. Kontrollér i en isoleret Runner-test med samme forespørgsel, at Codex kan kalde værktøjet. Brug en kopi af søgeworkflowet med en utilgængelig Neo4j-adresse til at verificere fejlbeskeden og fortsat arbejde uden historik.

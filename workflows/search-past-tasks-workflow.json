@@ -1,0 +1,137 @@
+{
+  "name": "Search Past Tasks",
+  "nodes": [
+    {
+      "name": "Search Request",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.2,
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "query"
+            }
+          ]
+        }
+      },
+      "id": "1fc1c7bd-68e2-408b-b008-216e26ad294b",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "credentials": {
+        "openAiApi": {
+          "id": "gE9cN9UBGAhgqK71",
+          "name": "OpenAI account"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/embeddings",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { model: \"text-embedding-3-small\", input: String($json.query ?? \"\").trim().slice(0, 8000) } }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "83f0974c-010c-42fb-bb08-991cd8216b29",
+      "name": "Embed Query",
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "credentials": {
+        "httpBasicAuth": {
+          "name": "Factory Memory Neo4j"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "http://neo4j:7474/db/factorymemory/tx/commit",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { statements: [{ statement: \"CALL db.index.vector.queryNodes('task_embedding', 5, $embedding)\\nYIELD node AS t, score\\nWHERE score >= 0.35\\nWITH t, score ORDER BY score DESC LIMIT 5\\nRETURN t.issueNumber AS issueNumber, t.title AS title, left(t.description, 2000) AS description,\\n  [(t)-[:CHANGED]->(f:File) | f.path][..50] AS changedFiles,\\n  [(t)-[:CHANGED]->(:File)<-[:CHANGED]-(other:Task) WHERE other <> t | other.issueNumber][..100] AS relatedIssues,\\n  [(t)-[:ASKED]->(q:Question) | left(q.text, 500)][..10] AS questions,\\n  [(t)-[:REJECTED_FOR]->(r:Rejection) | left(r.reason, 500)][..10] AS rejectionReasons,\\n  score AS similarityScore ORDER BY similarityScore DESC\", parameters: { embedding: $json.data?.[0]?.embedding ?? [] } }] } }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "ff66acef-e8c0-494c-8826-146b30c08bd0",
+      "name": "Search Memory",
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "name": "Return Search Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const result = $json.results?.[0];\nif ($json.error || $json.errors?.length || !Array.isArray(result?.columns) ||\n    !Array.isArray(result.data) || result.data.some(item => !Array.isArray(item?.row) || item.row.length !== result.columns.length)) {\n  return {json: {tasks: [], error: 'Task memory search failed. Continue without historical context.'}};\n}\nconst tasks = result.data.map(({row}) => {\n  const task = Object.fromEntries(result.columns.map((key, index) => [key, row[index]]));\n  task.relatedIssues = [...new Set(task.relatedIssues)];\n  return task;\n});\nreturn {json: {tasks}};"
+      },
+      "id": "69f36864-92be-4997-90b5-e1ca3cb422ef",
+      "position": [
+        720,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Search Request": {
+      "main": [
+        [
+          {
+            "node": "Embed Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embed Query": {
+      "main": [
+        [
+          {
+            "node": "Search Memory",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search Memory": {
+      "main": [
+        [
+          {
+            "node": "Return Search Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none"
+  },
+  "id": "SearchPastTasks1"
+}
