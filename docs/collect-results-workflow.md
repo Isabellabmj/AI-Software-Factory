@@ -14,7 +14,7 @@ Workflowet kører hvert minut under den fælles [Task Lock](task-lock.md). Det l
 ## Opsætning i n8n 2.36.9
 
 1. Brug Data Table `factory_runner_tasks` fra [Start Task Workflow](start-task-workflow.md). Behold eksisterende rækker og kolonner, og tilføj en Boolean-kolonne `result_processed`. En eksisterende tom værdi behandles som `false`. Workflowet bruger de eksisterende kolonner `issue_number` (Number), `branch`, `run_id` og `status` (String) samt n8n's systemkolonner `id` og `createdAt`. Det skriver kun `status` og `result_processed`.
-2. Importér [workflowet](../workflows/collect-results-workflow.json) i samme projekt som tabellen og Task Lock. Vælg den eksisterende **Task Lock Workflow** i **Acquire Task Lock** og **Release Task Lock**, og kontrollér, at **Error workflow** peger på **Task Lock Error Workflow**.
+2. Importér først [AI Review Workflow](../workflows/ai-review-workflow.json) og derefter [Collect Results Workflow](../workflows/collect-results-workflow.json) i samme projekt som tabellen og Task Lock. Vælg **AI Review Workflow** i **Run AI Review**, og behold **Wait for Sub-Workflow Completion** slået til. Vælg **Task Lock Workflow** i **Acquire Task Lock** og **Release Task Lock**, og kontrollér, at **Error workflow** peger på **Task Lock Error Workflow**.
 3. Vælg Header Auth-credentialen **Software Factory - Runner** med headeren `X-API-Key` i **Get Runner Result** og **Acknowledge Runner Result**. Workflowet bruger `GET http://host.docker.internal:8765/tasks/<run_id>` og `POST http://host.docker.internal:8765/tasks/<run_id>/ack`.
 4. Vælg GitHub-credentialen for `Isabellabmj` i GitHub HTTP-noderne. Adgangen skal omfatte Issues (læs og skriv), Pull requests (læs og skriv) og Contents (læs) for `Isabellabmj/AI-Software-Factory`. Resultatkommentarer genkendes på både afsender og Run ID-markør.
 5. Kontrollér statuslabels `Building`, `Your QA`, `Waiting for you` og `Stuck`. Importen er inaktiv. Aktivér workflowet, når Human QA er klar til at behandle eksisterende resultater.
@@ -34,7 +34,9 @@ Brug issue #18 med det eksisterende færdige Runner-resultat. Kontrollér, at de
 
 ## Vejledende AI-review
 
-Vælg OpenAI-credentialen fra Refine Task i **Generate AI Review** og GitHub-credentialen i **List PR Comments**, **Read PR Files** og **Post AI Review**. Bevar kolonnen `specification` fra Start Task. Reviewet bruger `gpt-4o-mini` via Chat Completions. Brug fortsat en anden model til Coding Agent (Codex).
+I **AI Review Workflow** vælges OpenAI-credentialen fra Refine Task i **Generate AI Review** og GitHub-credentialen i **List PR Comments**, **Read PR Files** og **Post AI Review**. Bevar kolonnen `specification` fra Start Task. Reviewet bruger `gpt-4o-mini` via Chat Completions. Brug fortsat en anden model til Coding Agent (Codex).
+
+Collect Results beholder opgavelåsen under kaldet. AI Review kører som et sub-workflow uden egen tidsplan. Først når kommentaren er bekræftet eller genfundet, kontrollerer Collect Results igen issuets status før en eventuel overgang til `Your QA`.
 
 Før overgangen til `Your QA` sender workflowet afsnittet `## Acceptance Criteria` fra den gemte specifikation, Runnerens resumé (op til 8.000 tegn), validering og PR-filernes ændringer (op til 60.000 tegn) til OpenAI. Kontrollér, at disse data må deles. Manglende patches og afkortede ændringer markeres i kommentaren. Uden kriterier får PR'en en besked om manuel gennemgang. Modellen har ingen værktøjer. Uanset fund går sagen til menneskelig QA, og kun brugeren kan godkende og merge.
 

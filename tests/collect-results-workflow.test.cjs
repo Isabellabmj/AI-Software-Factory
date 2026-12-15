@@ -1,6 +1,7 @@
 ﻿const assert = require('node:assert/strict');
 const test = require('node:test');
 const workflow = require('../workflows/collect-results-workflow.json');
+const review = require('../workflows/ai-review-workflow.json');
 const lock = require('../workflows/task-lock-workflow.json');
 const errorWorkflow = require('../workflows/task-lock-error-workflow.json');
 
@@ -8,8 +9,8 @@ const owner = 'Isabellabmj';
 const repository = owner + '/AI-Software-Factory';
 const runId = 'a'.repeat(32);
 const loop = 'For Each Runner Task';
-const node = name => workflow.nodes.find(candidate => candidate.name === name);
-const next = (name, output = 0) => workflow.connections[name]?.main[output]?.map(edge => edge.node) ?? [];
+const node = name => [...workflow.nodes, ...review.nodes].find(candidate => candidate.name === name);
+const next = (name, output = 0) => (workflow.connections[name] ?? review.connections[name])?.main[output]?.map(edge => edge.node) ?? [];
 const item = json => ({ json });
 const get = (name, upstream) => {
   const json = name === 'Acquire Task Lock' ? { owner: '31' } : upstream[name];
@@ -214,7 +215,7 @@ test('uses portable setup, shared lock, and resumes after transport or API failu
     if (step.parameters.method) writes.push(step.name);
   }
   assert.deepEqual(writes, ['Create Pull Request', 'Post Result Comment', 'Update Issue Status', 'Acknowledge Runner Result',
-    'Append Runner Validation', 'Ensure Flagged Label', 'Flag Pull Request', 'Generate AI Review', 'Post AI Review']);
+    'Append Runner Validation', 'Ensure Flagged Label', 'Flag Pull Request']);
   for (const step of workflow.nodes.filter(step => step.type === 'n8n-nodes-base.dataTable')) {
     assert.equal(step.parameters.dataTableId.value, 'factory_runner_tasks');
   }
@@ -225,17 +226,23 @@ test('uses portable setup, shared lock, and resumes after transport or API failu
 function fixtureRun(stored, readHttp) {
   const [submitted] = run('Select Pending Results', [stored]);
   if (!submitted) return [];
-  const upstream = { [loop]: submitted };
   const visited = [];
-  let [current] = next(loop, 1);
-  let values = [submitted];
+  walk(next(loop, 1)[0], [submitted], { [loop]: submitted }, readHttp, visited, stored);
+  return visited;
+}
+
+function walk(current, values, upstream, readHttp, visited, stored) {
   while (current && current !== loop) {
-    assert.ok(visited.length < workflow.nodes.length, 'unexpected route cycle');
+    assert.ok(visited.length < workflow.nodes.length + review.nodes.length, 'unexpected route cycle');
     visited.push(current);
     const step = node(current);
     const input = values[0];
     let output = 0;
-    if (step.type === 'n8n-nodes-base.code') {
+    if (step.type === 'n8n-nodes-base.executeWorkflow') {
+      const request = evaluate(step.parameters.workflowInputs.value.request, input, upstream);
+      const trigger = review.nodes[0].name;
+      values = walk(next(trigger)[0], [{ request }], {}, readHttp, visited, stored);
+    } else if (step.type === 'n8n-nodes-base.code') {
       values = run(current, values, upstream);
     } else if (step.type === 'n8n-nodes-base.if') {
       const { leftValue, rightValue } = step.parameters.conditions.conditions[0];
@@ -256,7 +263,7 @@ function fixtureRun(stored, readHttp) {
     upstream[current] = values[0];
     [current] = next(current, output);
   }
-  return visited;
+  return values;
 }
 
 test('resumes after a lost comment response and interrupted acknowledgement', () => {
@@ -329,12 +336,12 @@ test('resumes Done after a lost PR response without reopening or acknowledging e
         assert.equal(evidence.acceptanceCriteria, 'Reject negative amounts.');
         assert.match(evidence.changes, /amount !== 0/);
         assert.equal(evidence.summary, 'Implementation summary');
-        return response({ choices: [{ finish_reason: 'stop', message: { content: 'amount.js accepts -1. Require amount > 0.' } }] });
+        return response({ choices: [{ finish_reason: 'stop', message: { content: 'amount.js accepts -1. Require amount >= 0.' } }] });
       }
       case 'Post AI Review':
         assert.ok(url.endsWith('/issues/42/comments'));
         assert.match(body.body, /vejledende/);
-        assert.match(body.body, /accepts -1. Require amount > 0/);
+        assert.match(body.body, /accepts -1. Require amount >= 0/);
         reviews.push(comment(body.body));
         return undefined;
       case 'Update Issue Status':
@@ -345,7 +352,7 @@ test('resumes Done after a lost PR response without reopening or acknowledging e
     }
   };
   assert.equal(fixtureRun(stored, http).at(-1), 'Create Pull Request');
-  assert.equal(fixtureRun(stored, http).at(-1), 'Post AI Review');
+  assert.deepEqual(fixtureRun(stored, http).slice(-3), ['Post AI Review', 'Review Pending', 'Review Recorded']);
   assert.equal(stored.result_processed, undefined);
   assert.equal(fixtureRun(stored, http).at(-1), 'Mark Result Processed');
   assert.deepEqual(issueData.labels, labels('bug', 'Your QA'));
@@ -463,6 +470,38 @@ test('reports limited evidence and retries incomplete or refused model answers',
   const good = format('No visible deviations.');
   assert.match(good.commentBody, /No visible deviations/);
   assert.match(good.commentBody, /Kun dele/);
-  assert.equal(next('Review Ready', 1)[0], loop);
+  assert.equal(next('Review Ready', 1)[0], 'Review Pending');
   assert.equal(next('Review Recorded', 1)[0], loop);
+});
+
+test('waits under the parent lock for the advisory sub-workflow before QA', () => {
+  const call = node('Run AI Review');
+  assert.equal(call.parameters.workflowId.value, review.id);
+  assert.equal(call.parameters.options.waitForSubWorkflow, true);
+  assert.equal(call.onError, 'continueErrorOutput');
+  assert.deepEqual(next('PR Validation Recorded'), [call.name]);
+  assert.deepEqual(next(call.name), ['Review Recorded']);
+  assert.deepEqual(next(call.name, 1), [loop]);
+  assert.deepEqual(next('Review Recorded'), ['Restore QA Transition']);
+  assert.deepEqual(next('Restore QA Transition'), ['Prepare Status Update']);
+  assert.equal(review.nodes[0].type, 'n8n-nodes-base.executeWorkflowTrigger');
+  assert.equal(review.nodes[0].parameters.workflowInputs.values[0].name, 'request');
+  const input = { action: 'pr', run_id: runId, pullNumber: 42 };
+  const request = evaluate(call.parameters.workflowInputs.value.request, input, {}, 99);
+  assert.throws(() => run('Validate Review Request', [{ request }]));
+  assert.throws(() => run('Validate Review Request', [{ request: JSON.stringify({ ...input, pullNumber: '../' }) }]));
+  const http = review.nodes.filter(n => n.type === 'n8n-nodes-base.httpRequest');
+  assert.deepEqual(http.filter(n => n.parameters.method).map(n => n.name), ['Generate AI Review', 'Post AI Review']);
+  for (const n of http) {
+    assert.equal(n.onError, 'continueErrorOutput');
+    assert.deepEqual(next(n.name, 1), ['Review Pending']);
+  }
+  assert.equal(run('Review Pending', [{}])[0].recorded, false);
+  for (const graph of [workflow, review]) {
+    const names = new Set(graph.nodes.map(n => n.name));
+    for (const [source, outputs] of Object.entries(graph.connections)) {
+      assert.ok(names.has(source), source);
+      for (const edge of outputs.main.flat()) assert.ok(names.has(edge.node), edge.node);
+    }
+  }
 });
