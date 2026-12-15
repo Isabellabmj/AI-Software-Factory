@@ -28,6 +28,18 @@ KEY = "test-key"
 
 
 class API(unittest.TestCase):
+    def test_history(self):
+        self.assertEqual(self.client.get("/history").status_code, 401)
+        run, _ = self.store.submit(12, "private")
+        with patch("runner.store.time.time", side_effect=[100, 145]):
+            self.store.claim()
+            self.store.finish(run["run_id"], QUESTION)
+        self.store.acknowledge(run["run_id"])
+        self.assertEqual(self.client.get("/history", headers=self.headers).json, {"runs": [
+            {"run_id": run["run_id"], "issue_id": 12, "status": "Question",
+             "questions": 1, "seconds": 45}
+        ]})
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
