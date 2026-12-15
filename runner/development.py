@@ -22,7 +22,10 @@ def task_memory_args(agent_env):
     token = os.environ.get("RUNNER_MEMORY_MCP_TOKEN", "")
     try:
         endpoint = urlsplit(url)
-        if (endpoint.scheme != "https" or not endpoint.hostname or endpoint.username is not None
+        local_http = endpoint.scheme == "http" and endpoint.hostname in ("localhost", "127.0.0.1")
+        if endpoint.scheme != "https" and not local_http:
+            return []
+        if (not endpoint.hostname or endpoint.username is not None or endpoint.port == 0
                 or endpoint.query or endpoint.fragment or not token.strip()):
             return []
     except ValueError:
