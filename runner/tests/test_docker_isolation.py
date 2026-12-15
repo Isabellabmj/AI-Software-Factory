@@ -42,15 +42,20 @@ import socket
 import sys
 
 assert Path('/workspace/products/chess/game.js').is_file()
+# An unprivileged user may be denied traversal of /root altogether.
+assert not os.access('/root/.ssh', os.F_OK)
 assert not any(p.exists() for p in (
-    Path(sys.argv[1]), Path('/var/run/docker.sock'), Path('/root/.ssh'),
+    Path(sys.argv[1]), Path('/var/run/docker.sock'),
     Path.home() / '.ssh', Path('/mnt/c/Users'), Path('/run/desktop/mnt/host/c/Users'),
+    Path.home() / '.codex/auth.json', Path('/run/secrets/openai_api_key'),
 ))
 assert not any(name in os.environ for name in (
     'RUNNER_GIT_TOKEN', 'GITHUB_TOKEN', 'SSH_AUTH_SOCK', 'RUNNER_API_KEY',
+    'OPENAI_API_KEY', 'CODEX_API_KEY', 'GH_TOKEN', 'GIT_CONFIG_VALUE_0',
 ))
 assert set(os.listdir('/sys/class/net')) == {'lo'}
-for endpoint in [('1.1.1.1', 443), ('github.com', 443), ('host.docker.internal', 8765)]:
+for endpoint in [('1.1.1.1', 443), ('github.com', 443), ('api.openai.com', 443),
+                 ('host.docker.internal', 8765)]:
     try:
         socket.create_connection(endpoint, timeout=2).close()
     except OSError:
@@ -58,6 +63,7 @@ for endpoint in [('1.1.1.1', 443), ('github.com', 443), ('host.docker.internal',
     raise AssertionError(f'Unexpected endpoint access: {endpoint}')
 if sys.argv[2] == 'True':
     assert os.listdir('/model') == ['responses.sock']
+    assert os.statvfs('/model').f_flag & os.ST_RDONLY
     for path, status in [('/v1/models', 200), ('/admin', 404), ('/v1/models?debug=1', 404)]:
         with socket.socket(socket.AF_UNIX) as model:
             model.settimeout(10)
