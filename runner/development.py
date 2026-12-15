@@ -10,6 +10,7 @@ import stat
 import sys
 import tempfile
 
+from .feedback import FeedbackError, fetch_feedback
 from .processes import CommandError, managed_resources, windows_environment
 from .store import stuck
 
@@ -118,13 +119,20 @@ class Development:
         if type(issue_id) is not int or issue_id < 1:
             raise CommandError("Invalid issue ID")
         branch = f"issue-{issue_id}"
+        specification = task["specification"]
+        if task.get("requires_feedback"):
+            try:
+                specification += fetch_feedback(branch, self.config.git_token)
+            except FeedbackError as error:
+                return stuck(str(error))
         with managed_resources() as resources:
             directory = resources.enter_context(
                 tempfile.TemporaryDirectory(prefix="task-", dir=self.config.state_dir),
             )
-            return self.run_task(Path(directory), branch, task["specification"])
+            return self.run_task(Path(directory), branch, specification,
+                                 require_branch=task.get("requires_feedback", False))
 
-    def run_task(self, directory, branch, specification):
+    def run_task(self, directory, branch, specification, *, require_branch=False):
         if not re.fullmatch(r"issue-[1-9][0-9]*", branch):
             raise CommandError("Only numbered issue branches can be used")
         checkout = directory / "checkout"
@@ -151,6 +159,8 @@ class Development:
         git("branch", "check-ref-format", "--branch", branch, cwd=checkout)
         exists, _ = git("branch lookup", "show-ref", "--verify", "--quiet",
                         f"refs/remotes/origin/{branch}", cwd=checkout, allowed=(0, 1))
+        if require_branch and exists != 0:
+            return stuck("The reviewed branch is missing. Restore it before retrying QA.")
         source = branch if exists == 0 else "main"
         git("checkout", "checkout", "--no-track", "-b", branch,
             f"refs/remotes/origin/{source}", cwd=checkout)

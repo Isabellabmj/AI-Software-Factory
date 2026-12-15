@@ -17,7 +17,7 @@ Set these settings in the Runner process environment before the last command. Su
 | Environment variable | Purpose |
 | --- | --- |
 | `RUNNER_API_KEY` | Required random API key, at least 32 ASCII characters. |
-| `RUNNER_GIT_TOKEN` | Required GitHub token restricted to the factory repository with Contents read/write. |
+| `RUNNER_GIT_TOKEN` | Required GitHub token restricted to the factory repository with Contents read/write, Pull requests read and Issues read. |
 | `RUNNER_GIT_NAME`, `RUNNER_GIT_EMAIL` | Required Git commit identity. |
 | `RUNNER_CODEX_EXE`, `RUNNER_GIT_EXE` | Absolute paths to native Windows executables. Defaults to `codex.exe` and `git.exe` on PATH. Use the actual Codex executable, since npm's `.cmd` shim requires a shell. |
 | `RUNNER_CODEX_HOME` | Codex authentication directory. Defaults to the current Windows user's `.codex`. Log in to Codex for that Windows account and directory before starting the Runner. |
@@ -61,3 +61,11 @@ From the repository root:
 ```
 
 The tests use temporary SQLite databases, a local Git fixture, a fake Codex command, and real Windows process fixtures. They do not make AI calls or access GitHub. Live verification with the configured Codex sandbox, GitHub credentials, and Docker Desktop networking is separate.
+
+## QA feedback on an existing pull request
+
+On the open PR from `issue-N` into `main`, post a comment in Conversation or select a line under Files changed and publish a review comment. Submit pending reviews before reapproval. Check that the text appears in Conversation or beside the intended line. Remove `Your QA` from the original issue and add `Approved`.
+
+Start Task sends the existing restart request. When the Runner claims a task with a previous Done run for that issue, it reads all published conversation and inline comments from the matching open PR, including replies and older discussions. It sends these to Codex separately from the stored specification in the same prompt. Empty discussions are valid. The Runner uses the existing branch and Collect Results reuses the PR. Verify that the correction appears on that PR.
+
+A missing or ambiguous open PR, missing branch or incomplete GitHub response produces Stuck before Codex runs. Check repository permissions and branch state, then replace `Stuck` with `Approved` to retry. The Runner fetches comments again, including after a clarification.
