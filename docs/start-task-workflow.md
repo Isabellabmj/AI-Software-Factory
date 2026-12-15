@@ -43,6 +43,8 @@ Isabellabmj kan manuelt fjerne labelen `Stuck` eller `Your QA` og tilføje `Appr
 
 Den nye `Approved`-hændelse skal ligge efter den seneste tilføjelse af `Your QA` i GitHub-tidslinjen. Hvis `Approved` allerede sidder på opgaven, skal labelen fjernes og tilføjes igen.
 
+Når den seneste Runner-kørsel er `Done`, bruger Start Task også genstart efter en ny refinement. Workflowet afventer, at Collect Results har kvitteret, og sender den senest godkendte specifikation med denne kørsels Run ID i `restart_from`. Rækker med status `Rejected` springes over ved valg af forgænger. Deres registrerede godkendelses-ID'er tæller fortsat som brugte, og historikken bevares.
+
 Start Task genbruger genstartsmekanismen fra `Stuck`. Under Task Lock opretter workflowet en ny række i `factory_runner_tasks` med GitHub-hændelsens ID i `restart_approval_id` og den forrige kørsels Run ID i `restart_from`. En godkendelse, der allerede er registreret i tabellen, opretter ingen ny række. Runneren tildeler et nyt Run ID og bruger `restart_from` til at returnere samme nye Run ID ved gentagne HTTP-anmodninger. Tidligere tabelrækker samt Runnerens Run IDs, status og resultater kan stadig læses. En ny udviklingskørsel bruger den eksisterende issue-branch.
 
 ## Genforsøg og afvisninger
@@ -55,6 +57,8 @@ Start Task genbruger genstartsmekanismen fra `Stuck`. Under Task Lock opretter w
 ## Test
 
 Kør `node --test` og `python -m unittest discover -s runner/tests -v`. Node-testene dækker valg af godkendt specifikation, de relevante workflow-forbindelser, uændret request body ved genforsøg og accept eller afvisning af Runner-svar. Runnerens API-tests dækker blandt andet dubletter og persistens.
+
+Ved rettelsen til issue #38 bestod 80 Node-tests og 26 Runner-tests lokalt. Regressionstesten bruger to afsluttede `Done`-kørsler efterfulgt af to afviste afsendelser. Den verificerer, at den næste afsendelse bruger den nygodkendte specifikation og den anden kørsels Run ID, at brugte godkendelser afvises, og at de fire historikrækker forbliver uændrede. Runner-testene verificerer, at tidligere resultater bevares ved genstart. Human QA i n8n blev ikke kørt i det isolerede workspace.
 
 Ved Human QA skal Isabellabmj importere workflowet og kontrollere følgende i n8n.
 

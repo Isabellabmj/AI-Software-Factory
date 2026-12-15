@@ -51,6 +51,7 @@ assert not any(p.exists() for p in (
 ))
 assert not any(name in os.environ for name in (
     'RUNNER_GIT_TOKEN', 'GITHUB_TOKEN', 'SSH_AUTH_SOCK', 'RUNNER_API_KEY',
+    'RUNNER_MEMORY_MCP_TOKEN', 'FACTORY_MEMORY_TOKEN', 'RUNNER_MEMORY_MCP_URL',
     'OPENAI_API_KEY', 'CODEX_API_KEY', 'GH_TOKEN', 'GIT_CONFIG_VALUE_0',
 ))
 assert set(os.listdir('/sys/class/net')) == {'lo'}
@@ -62,7 +63,10 @@ for endpoint in [('1.1.1.1', 443), ('github.com', 443), ('api.openai.com', 443),
         continue
     raise AssertionError(f'Unexpected endpoint access: {endpoint}')
 if sys.argv[2] == 'True':
-    assert os.listdir('/model') == ['responses.sock']
+    expected = {'responses.sock'}
+    if Path('/model/memory.sock').is_socket():
+        expected.add('memory.sock')
+    assert set(os.listdir('/model')) == expected
     assert os.statvfs('/model').f_flag & os.ST_RDONLY
     for path, status in [('/v1/models', 200), ('/admin', 404), ('/v1/models?debug=1', 404)]:
         with socket.socket(socket.AF_UNIX) as model:

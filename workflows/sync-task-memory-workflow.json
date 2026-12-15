@@ -1,0 +1,464 @@
+{
+  "name": "Sync Task Memory",
+  "nodes": [
+    {
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 2
+            }
+          ]
+        }
+      },
+      "id": "6e40bd88-2330-47b4-99c2-01f1fafa788b",
+      "name": "Daily Sync",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://api.github.com/repos/Isabellabmj/AI-Software-Factory/pulls?state=all&base=main&per_page=100",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          },
+          "pagination": {
+            "pagination": {
+              "paginationMode": "responseContainsNextURL",
+              "nextURL": "={{ ($response.headers.link ?? \"\").match(/<([^>]+)>; rel=\"next\"/)?.[1] }}",
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !($response.headers.link ?? \"\").includes('rel=\"next\"') }}"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        230,
+        0
+      ],
+      "id": "dfb119dc-fd3f-4108-b1b2-87f28c235b43",
+      "name": "Read Pull Requests",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      }
+    },
+    {
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const pulls = {};\nfor (const {json} of $input.all()) {\n  for (const pr of json.body) {\n    const match = /^issue-([1-9]\\d*)$/.exec(pr.head?.ref);\n    if (!match || pr.head.repo?.full_name?.toLowerCase() !== 'isabellabmj/ai-software-factory') continue;\n    (pulls[match[1]] ??= []).push(pr.number);\n  }\n}\nreturn [{json: {pulls}}];"
+      },
+      "id": "f827832f-66e8-470d-9d9d-90511a198d72",
+      "name": "Index Pull Requests",
+      "position": [
+        460,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://api.github.com/repos/Isabellabmj/AI-Software-Factory/issues?state=all&labels=Done&creator=Isabellabmj&per_page=100",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          },
+          "pagination": {
+            "pagination": {
+              "paginationMode": "responseContainsNextURL",
+              "nextURL": "={{ ($response.headers.link ?? \"\").match(/<([^>]+)>; rel=\"next\"/)?.[1] }}",
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !($response.headers.link ?? \"\").includes('rel=\"next\"') }}"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        690,
+        0
+      ],
+      "id": "a76fbb42-a7fb-40a5-84a1-89c901c5a552",
+      "name": "Read Done Issues",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      }
+    },
+    {
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const tasks = new Map();\nfor (const {json} of $input.all()) {\n  for (const issue of json.body) {\n    if (issue.pull_request || issue.user?.login?.toLowerCase() !== 'isabellabmj') continue;\n    tasks.set(issue.number, {json: {number: issue.number, title: issue.title, body: issue.body ?? ''}});\n  }\n}\nreturn [...tasks.values()];"
+      },
+      "id": "6b38c248-5be0-4d1b-9b21-0449ecde3c0d",
+      "name": "Select Completed Tasks",
+      "position": [
+        920,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://api.github.com/repos/Isabellabmj/AI-Software-Factory/issues/{{ $json.number }}/comments?sort=created&per_page=100",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          },
+          "pagination": {
+            "pagination": {
+              "paginationMode": "responseContainsNextURL",
+              "nextURL": "={{ ($response.headers.link ?? \"\").match(/<([^>]+)>; rel=\"next\"/)?.[1] }}",
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !($response.headers.link ?? \"\").includes('rel=\"next\"') }}"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1150,
+        0
+      ],
+      "id": "91d7f364-a243-4648-88ee-640e678115c2",
+      "name": "Read Task Discussion",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      }
+    },
+    {
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const tasks = new Map();\nfor (const [i, page] of $input.all().entries()) {\n  const issue = $('Select Completed Tasks').itemMatching(i).json;\n  if (!tasks.has(issue.number)) tasks.set(issue.number, {...issue, questions: [], rejections: []});\n  const task = tasks.get(issue.number);\n  for (const comment of page.json.body) {\n    if (comment.user?.login !== 'Isabellabmj') continue;\n    const body = (comment.body ?? '').replace(/\\r/g, '').trim();\n    const rejection = body.match(/^([\\s\\S]+?)\\s*<!-- factory-runner-rejection: \\d+ -->$/);\n    if (rejection) task.rejections.push(rejection[1].trim());\n    const questions = body.match(/^<!-- factory-runner-result: [\\w-]+ -->\\s*## Spørgsmål fra Coding Agent\\s+([\\s\\S]+)/)\n      ?? body.match(/^\\[AI-REFINEMENT\\][\\s\\S]*?^## Clarifying Questions\\s+([\\s\\S]+)/m);\n    if (questions) {\n      for (const line of questions[1].split(/\\n(?=\\s*(?:[-*]|\\d+\\.)\\s)/)) {\n        const text = line.replace(/^\\s*(?:[-*]|\\d+\\.)\\s+/, '').trim();\n        if (text && !/^ingen[.!]?$/i.test(text)) task.questions.push(text);\n      }\n    }\n  }\n}\nreturn [...tasks.values()].map(json => ({json}));"
+      },
+      "id": "a1122a4f-6df3-4e11-a56b-ccdf13850910",
+      "name": "Collect Task History",
+      "position": [
+        1380,
+        0
+      ]
+    },
+    {
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "credentials": {
+        "openAiApi": {
+          "id": "gE9cN9UBGAhgqK71",
+          "name": "OpenAI account"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/embeddings",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { model: \"text-embedding-3-small\", input: ($json.title + \"\\n\\n\" + ($json.body ?? \"\")).slice(0, 8000) } }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "id": "aa99e69f-f8cd-45d8-abb8-79c79c119039",
+      "name": "Embed Completed Task",
+      "position": [
+        1610,
+        0
+      ]
+    },
+    {
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "credentials": {
+        "httpBasicAuth": {
+          "name": "Factory Memory Neo4j"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "http://neo4j:7474/db/factorymemory/tx/commit",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { statements: [{ statement: \"MERGE (t:Task {issueNumber: $task.number})\\nSET t.title = $task.title, t.description = $task.body, t.status = 'Done', t.embedding = $embedding\\nFOREACH (text IN $task.questions |\\n  MERGE (q:Question {issueNumber: $task.number, text: text})\\n  MERGE (t)-[:ASKED]->(q))\\nFOREACH (reason IN $task.rejections |\\n  MERGE (r:Rejection {issueNumber: $task.number, reason: reason})\\n  MERGE (t)-[:REJECTED_FOR]->(r))\\nRETURN t.issueNumber\", parameters: {task: $(\"Collect Task History\").item.json, embedding: $json.data[0].embedding} }] } }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "id": "da275f6d-31f1-4bc8-9942-1792aa5f8099",
+      "name": "Save Task",
+      "position": [
+        1840,
+        0
+      ]
+    },
+    {
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const pulls = $('Index Pull Requests').first().json.pulls;\nconst requests = [];\nfor (const {json} of $input.all()) {\n  if (json.errors?.length || !json.results?.[0]?.data?.length) throw new Error(JSON.stringify(json.errors ?? 'Task write failed'));\n  const number = json.results[0].data[0].row[0];\n  for (const pr of pulls[number] ?? []) requests.push({json: {number, pr}});\n}\nreturn requests;"
+      },
+      "id": "2d5b3254-4327-4e4b-ba4d-2c1f15641474",
+      "name": "Select Task Pull Requests",
+      "position": [
+        2070,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://api.github.com/repos/Isabellabmj/AI-Software-Factory/pulls/{{ $json.pr }}/files?per_page=100",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          },
+          "pagination": {
+            "pagination": {
+              "paginationMode": "responseContainsNextURL",
+              "nextURL": "={{ ($response.headers.link ?? \"\").match(/<([^>]+)>; rel=\"next\"/)?.[1] }}",
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !($response.headers.link ?? \"\").includes('rel=\"next\"') }}"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2300,
+        0
+      ],
+      "id": "21170ee5-7a65-45a5-8684-f85aa4ab27fa",
+      "name": "Read Changed Files",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      }
+    },
+    {
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "credentials": {
+        "httpBasicAuth": {
+          "name": "Factory Memory Neo4j"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "http://neo4j:7474/db/factorymemory/tx/commit",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { statements: [{ statement: \"MATCH (t:Task {issueNumber: $number})\\nFOREACH (path IN $paths |\\n  MERGE (f:File {path: path})\\n  MERGE (t)-[:CHANGED]->(f))\\nRETURN t.issueNumber\", parameters: {number: $(\"Select Task Pull Requests\").item.json.number, paths: $json.body.map(file => file.filename)} }] } }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "id": "305db2bb-f279-4cb5-ad50-c84ce54089f6",
+      "name": "Save File Relationships",
+      "position": [
+        2530,
+        0
+      ]
+    },
+    {
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "for (const {json} of $input.all()) {\n  if (json.errors?.length || !json.results?.[0]?.data?.length) throw new Error(JSON.stringify(json.errors ?? 'File write failed'));\n}\nreturn $input.all();"
+      },
+      "id": "00394953-c86e-4a1f-8634-701c36e2989d",
+      "name": "Check File Writes",
+      "position": [
+        2760,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Daily Sync": {
+      "main": [
+        [
+          {
+            "node": "Read Pull Requests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Pull Requests": {
+      "main": [
+        [
+          {
+            "node": "Index Pull Requests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Index Pull Requests": {
+      "main": [
+        [
+          {
+            "node": "Read Done Issues",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Done Issues": {
+      "main": [
+        [
+          {
+            "node": "Select Completed Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select Completed Tasks": {
+      "main": [
+        [
+          {
+            "node": "Read Task Discussion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Task Discussion": {
+      "main": [
+        [
+          {
+            "node": "Collect Task History",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect Task History": {
+      "main": [
+        [
+          {
+            "node": "Embed Completed Task",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embed Completed Task": {
+      "main": [
+        [
+          {
+            "node": "Save Task",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Task": {
+      "main": [
+        [
+          {
+            "node": "Select Task Pull Requests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select Task Pull Requests": {
+      "main": [
+        [
+          {
+            "node": "Read Changed Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Changed Files": {
+      "main": [
+        [
+          {
+            "node": "Save File Relationships",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save File Relationships": {
+      "main": [
+        [
+          {
+            "node": "Check File Writes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

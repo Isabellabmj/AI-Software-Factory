@@ -27,6 +27,10 @@ def create_app(store, api_key, wake_worker):
     def too_large(_error):
         return {"error": "Request is too large"}, 413
 
+    @app.get("/history")
+    def history():
+        return {"runs": store.history()}
+
     @app.post("/tasks")
     def submit():
         if not request.is_json:

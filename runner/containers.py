@@ -76,7 +76,7 @@ class Containers:
         _, image_data = self.docker("Docker image inspection", "image", "inspect", "--format",
                                     "{{json .}}", self.config.agent_image)
         image = json.loads(image_data)
-        if image["Config"]["Volumes"]:
+        if image["Config"].get("Volumes"):
             raise CommandError("The Runner image may not declare Docker volumes")
         options = []
         if model:

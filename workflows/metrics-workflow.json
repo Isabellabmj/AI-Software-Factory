@@ -1,0 +1,213 @@
+{
+  "name": "Factory Metrics",
+  "nodes": [
+    {
+      "name": "Opgavestatistik",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "d8414f1a-b305-4579-9a7e-9cfd01cfbf08",
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "factory-metrics",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "position": [
+        0,
+        0
+      ],
+      "id": "0771e7ef-3aa3-4433-b5eb-fc87cc9ed225"
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "factory_runner_tasks",
+          "mode": "name"
+        },
+        "returnAll": true
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        240,
+        0
+      ],
+      "id": "8c892fe7-ec1e-444d-a2cb-85b102cae6f4",
+      "name": "Read Runner Dispatches",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "url": "http://host.docker.internal:8765/history",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "timeout": 10000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        0
+      ],
+      "id": "2c87e5a2-d37a-410d-a7cb-497850c28af4",
+      "name": "Runner History",
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Software Factory - Runner"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "url": "=https://api.github.com/repos/Isabellabmj/AI-Software-Factory/issues?state=all&per_page=100",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          },
+          "pagination": {
+            "pagination": {
+              "paginationMode": "responseContainsNextURL",
+              "nextURL": "={{ ($response.headers.link ?? \"\").match(/<([^>]+)>; rel=\"next\"/)?.[1] }}",
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !($response.headers.link ?? \"\").includes('rel=\"next\"') }}"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        0
+      ],
+      "id": "b30dd0b0-b03b-4b91-b76c-5828345323e5",
+      "name": "GitHub Issues",
+      "credentials": {
+        "githubApi": {
+          "id": "qxVYfGPdDgOpeae0",
+          "name": "GitHub account"
+        }
+      }
+    },
+    {
+      "name": "Dashboard",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "  const issues = new Map();\n  for (const {json} of $input.all()) {\n    for (const issue of json.body) {\n      if (!issue.pull_request) issues.set(issue.number, issue);\n    }\n  }\n  const dispatches = new Map();\n  for (const {json: row} of $('Read Runner Dispatches').all()) {\n    if (row.run_id && row.result_processed && row.id > (dispatches.get(row.run_id)?.id ?? 0))\n      dispatches.set(row.run_id, row);\n  }\n\n  const tasks = new Map();\n  for (const run of $('Runner History').first().json.runs) {\n    const id = run.issue_id;\n    const task = tasks.get(id) ?? {id, attempts: 0, questions: 0, seconds: 0};\n    tasks.set(id, task);\n    task.attempts++;\n    task.questions += run.questions;\n    const row = dispatches.get(run.run_id);\n    task.status = row?.status === 'Stuck' ? 'Stuck' : run.status;\n    let seconds = run.seconds;\n    if (seconds == null && row?.issue_number === id) {\n      seconds = (Date.parse(row.updatedAt) - Date.parse(row.createdAt)) / 1000;\n      task.estimate = true;\n    }\n    if (!Number.isFinite(seconds) || seconds < 0) task.unknown = true;\n    else task.seconds += seconds;\n  }\n  for (const [id, issue] of issues) {\n    if (!issue.labels.some(label => label.name === 'Stuck')) continue;\n    const task = tasks.get(id);\n    if (!task) {\n      if ($('Read Runner Dispatches').all().some(({json}) => json.issue_number === id && json.status === 'Rejected'))\n        tasks.set(id, {id, status:'Stuck', attempts:0, questions:0, unknown:true});\n    } else if (['Done','Question'].includes(task.status)) task.status = 'Stuck';\n  }\n  const rows = [...tasks.values()].sort((a,b) => b.id - a.id);\n  const closed = rows.filter(t => ['Done','Stuck'].includes(t.status));\n  const first = closed.filter(t => t.status === 'Done' && t.attempts === 1).length;\n  const stuck = closed.filter(t => t.status === 'Stuck').length;\n  const questions = rows.reduce((sum,t) => sum + t.questions, 0);\n  const timed = closed.filter(t => !t.unknown);\n  const average = timed.reduce((sum,t) => sum + t.seconds, 0) / timed.length;\n  const max = rows.reduce((m,t) => t.unknown ? m : Math.max(m,t.seconds), 1);\n  const duration = s => s < 60 ? Math.round(s) + ' sek.' : (s / 60).toLocaleString('da-DK',{maximumFractionDigits:1}) + ' min';\n  const escape = value => String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');\n  const cards = [\n    ['Første forsøg', first, closed.length ? Math.round(first*100/closed.length)+' % af '+closed.length+' afsluttede' : 'Ingen afsluttede'],\n    ['Spørgsmål', questions, 'Fra Coding Agent'],\n    ['Stuck', stuck, 'Seneste status'],\n    ['Gennemsnitstid', timed.length ? duration(average) : '—', timed.length+' afsluttede med tid']\n  ];\n  const html = `<!doctype html><html lang=\"da\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Opgavestatistik</title><style>\n*{box-sizing:border-box}body{background:#f2f6f8;color:#142e42;font:16px/1.5 system-ui;margin:4vw auto;padding:0 4vw;max-width:1200px}\nsection{display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:14px}\narticle,main{background:white;border:1px solid #dae4eb;border-radius:14px;padding:20px}\nstrong{display:block;font-size:1.8rem;color:#006c66}small,p{color:#486075}\nmain{margin-top:24px;overflow:auto}table{width:100%;border-collapse:collapse;text-align:left}\ntd,th{padding:12px 8px;border-bottom:1px solid #dae4eb;overflow-wrap:anywhere}\ntd:last-child{width:36%;min-width:160px}i{display:block;background:#15847b;height:12px;border-radius:4px}\n</style><h1>Opgavestatistik</h1><p>${rows.length} opgaver · Opdateret ${new Date().toLocaleString('da-DK',{timeZone:'Europe/Copenhagen'})}</p>\n<section>${cards.map(([label,value,note]) => `<article>${label}<strong>${value}</strong><small>${note}</small></article>`).join('')}</section>\n<main><h2>Behandlingstid pr. opgave</h2><table><thead><tr><th>Opgave</th><th>Status</th><th>Spørgsmål</th><th>Tid i alt</th></tr></thead>\n<tbody>${rows.map(t => `<tr><td>#${t.id} ${escape(issues.get(t.id)?.title ?? '')}</td><td>${escape(t.status)}</td><td>${t.questions}</td>\n<td>${t.unknown ? '—' : `<i style=\"width:${100*t.seconds/max}%\"></i>${t.estimate?'≈ ':''}${duration(t.seconds)}`}</td></tr>`).join('')}</tbody></table>\n<p>${rows.length?'Tid for alle forsøg. ≈ angiver estimat fra n8n. — angiver manglende tid.':'Ingen opgaver endnu.'}</p></main></html>`;\n  return [{json:{html}}];"
+      },
+      "position": [
+        960,
+        0
+      ],
+      "id": "5ecafea6-dd0e-4643-bf21-80c89f4c62cf"
+    },
+    {
+      "name": "HTML",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.html }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html; charset=utf-8"
+              },
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        }
+      },
+      "position": [
+        1200,
+        0
+      ],
+      "id": "421768e8-3619-4fc2-855a-b1c332c30f47"
+    }
+  ],
+  "connections": {
+    "Opgavestatistik": {
+      "main": [
+        [
+          {
+            "node": "Read Runner Dispatches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Runner Dispatches": {
+      "main": [
+        [
+          {
+            "node": "Runner History",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Runner History": {
+      "main": [
+        [
+          {
+            "node": "GitHub Issues",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GitHub Issues": {
+      "main": [
+        [
+          {
+            "node": "Dashboard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dashboard": {
+      "main": [
+        [
+          {
+            "node": "HTML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none"
+  }
+}

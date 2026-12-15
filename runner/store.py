@@ -4,6 +4,7 @@ from contextlib import closing
 import hashlib
 import json
 import sqlite3
+import time
 import uuid
 
 
@@ -39,6 +40,10 @@ class Store:
                     FROM legacy_tasks ORDER BY rowid
                 """)
                 db.execute("DROP TABLE legacy_tasks")
+            fields = {column["name"] for column in db.execute("PRAGMA table_info(tasks)")}
+            for field in ("started_at", "finished_at"):
+                if field not in fields:
+                    db.execute(f"ALTER TABLE tasks ADD COLUMN {field} REAL")
             db.execute("""
                 CREATE UNIQUE INDEX IF NOT EXISTS one_original_submission
                 ON tasks (issue_id, spec_hash) WHERE restart_from IS NULL
@@ -93,19 +98,36 @@ class Store:
 
     def claim(self):
         with closing(self.connect()) as db, db:
-            row = db.execute("UPDATE tasks SET phase = 'Running' WHERE phase = 'Queued' RETURNING *").fetchone()
-            return dict(row) if row else None
+            row = db.execute("UPDATE tasks SET phase = 'Running', started_at = ? WHERE phase = 'Queued' RETURNING *",
+                             (time.time(),)).fetchone()
+            if not row:
+                return None
+            # Keep requiring PR feedback across Question and Stuck retries.
+            prior_done = db.execute(
+                "SELECT 1 FROM tasks WHERE issue_id = ? AND phase = 'Done' LIMIT 1",
+                (row["issue_id"],),
+            ).fetchone()
+            return dict(row, requires_feedback=prior_done is not None)
 
     def finish(self, run_id, result):
         with closing(self.connect()) as db, db:
-            db.execute("UPDATE tasks SET phase = ?, result = ? WHERE run_id = ? AND phase = 'Running'",
-                       (result["status"], json.dumps(result), run_id))
+            db.execute("UPDATE tasks SET phase = ?, result = ?, finished_at = ? WHERE run_id = ? AND phase = 'Running'",
+                       (result["status"], json.dumps(result), time.time(), run_id))
 
     def recover(self):
         result = stuck("Runner restarted before the result was recorded. Check the branch before retrying.")
         with closing(self.connect()) as db, db:
-            db.execute("UPDATE tasks SET phase = 'Stuck', result = ? WHERE phase IN ('Queued', 'Running')",
-                       (json.dumps(result),))
+            db.execute("UPDATE tasks SET phase = 'Stuck', result = ?, finished_at = ? WHERE phase IN ('Queued', 'Running')",
+                       (json.dumps(result), time.time()))
+
+    def history(self):
+        with closing(self.connect()) as db:
+            return [dict(row) for row in db.execute("""
+                SELECT run_id, issue_id, phase AS status,
+                       coalesce(json_array_length(result, '$.questions'), 0) AS questions,
+                       finished_at - started_at AS seconds
+                FROM tasks ORDER BY rowid
+            """)]
 
     def get(self, run_id):
         with closing(self.connect()) as db:
