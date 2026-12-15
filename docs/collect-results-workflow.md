@@ -31,3 +31,13 @@ Collect Results skriver Runnerens testresultater og antal ændrede filer i pull 
 ## Human QA
 
 Brug issue #18 med det eksisterende færdige Runner-resultat. Kontrollér, at der kun findes én relevant PR, at den bruger `issue-18` → `main`, at status og øvrige labels er korrekte, og at Runneren kvitteres før `result_processed` bliver sat. Kør igen og kontrollér, at der ikke oprettes flere PR'er. Afprøv spørgsmål, fejl, manglende ændringer, afbrudt behandling og nyere manuelle statusændringer med separate testopgaver. Kør de lokale tests med `node --test` og `python -m unittest discover -s runner/tests -v`.
+
+## Vejledende AI-review
+
+Vælg OpenAI-credentialen fra Refine Task i **Generate AI Review** og GitHub-credentialen i **List PR Comments**, **Read PR Files** og **Post AI Review**. Bevar kolonnen `specification` fra Start Task. Reviewet bruger `gpt-4o-mini` via Chat Completions. Brug fortsat en anden model til Coding Agent (Codex).
+
+Før overgangen til `Your QA` sender workflowet afsnittet `## Acceptance Criteria` fra den gemte specifikation, Runnerens resumé (op til 8.000 tegn), validering og PR-filernes ændringer (op til 60.000 tegn) til OpenAI. Kontrollér, at disse data må deles. Manglende patches og afkortede ændringer markeres i kommentaren. Uden kriterier får PR'en en besked om manuel gennemgang. Modellen har ingen værktøjer. Uanset fund går sagen til menneskelig QA, og kun brugeren kan godkende og merge.
+
+Ved API-fejl eller ufuldstændige modelsvar prøver næste kørsel igen før kvittering. Kommentaren genkendes på GitHub-afsender og markøren `factory-ai-review` med Run ID på første linje. Senere commits uden en ny kørsel udløser ikke et nyt review.
+
+Ved manuel test i et testmiljø kan to opgaver have kriteriet “Afvis negative beløb, men tillad nul”. Lad den ene ændring acceptere alle beløb undtagen nul og den anden acceptere beløb fra nul og op. Kontrollér, at første PR får en kommentar om begge fejl med et rettelsesforslag, at anden PR ikke får samme kritik, og at ingen af dem godkendes automatisk. Gentag indsamlingen og kontrollér, at der kun er én reviewkommentar pr. kørsel.

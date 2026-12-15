@@ -1,4 +1,4 @@
-const assert = require('node:assert/strict');
+﻿const assert = require('node:assert/strict');
 const test = require('node:test');
 const workflow = require('../workflows/collect-results-workflow.json');
 const lock = require('../workflows/task-lock-workflow.json');
@@ -214,7 +214,7 @@ test('uses portable setup, shared lock, and resumes after transport or API failu
     if (step.parameters.method) writes.push(step.name);
   }
   assert.deepEqual(writes, ['Create Pull Request', 'Post Result Comment', 'Update Issue Status', 'Acknowledge Runner Result',
-    'Append Runner Validation', 'Ensure Flagged Label', 'Flag Pull Request']);
+    'Append Runner Validation', 'Ensure Flagged Label', 'Flag Pull Request', 'Generate AI Review', 'Post AI Review']);
   for (const step of workflow.nodes.filter(step => step.type === 'n8n-nodes-base.dataTable')) {
     assert.equal(step.parameters.dataTableId.value, 'factory_runner_tasks');
   }
@@ -242,7 +242,7 @@ function fixtureRun(stored, readHttp) {
       output = evaluate(leftValue, input, upstream) === rightValue ? 0 : 1;
     } else if (step.type === 'n8n-nodes-base.httpRequest') {
       const { url, body } = step.parameters;
-      const reply = readHttp(current, evaluate(url, input, upstream),
+      const reply = readHttp(current, url.startsWith('=') ? evaluate(url, input, upstream) : url,
         body ? JSON.parse(evaluate(body, input, upstream)) : undefined);
       if (reply === undefined) output = 1;
       else values = Array.isArray(reply) ? reply : [reply];
@@ -298,10 +298,11 @@ test('resumes after a lost comment response and interrupted acknowledgement', ()
 });
 
 test('resumes Done after a lost PR response without reopening or acknowledging early', () => {
-  const stored = { ...dispatch };
+  const stored = { ...dispatch, specification: '## Acceptance Criteria\r\nReject negative amounts.\r\n## Testing\nOther text' };
+  const reviews = [];
   const pulls = [];
   let issueData = issue;
-  const http = (name, _url, body) => {
+  const http = (name, url, body) => {
     switch (name) {
       case 'Get Runner Result': return response(result('Done'));
       case 'Get Linked Issue':
@@ -311,8 +312,30 @@ test('resumes Done after a lost PR response without reopening or acknowledging e
       case 'Find Existing Pull Requests': return response(pulls);
       case 'Compare Issue Branch': return response({ ahead_by: 1, files: [{}] });
       case 'Create Pull Request':
-        pulls.push({ body: body.body, state: 'open', head: { ref: body.head, repo: { full_name: repository } },
+        pulls.push({ number: 42, body: body.body, state: 'open', head: { ref: body.head, repo: { full_name: repository } },
           base: { ref: body.base, repo: { full_name: repository } } });
+        return undefined;
+      case 'List PR Comments':
+        assert.ok(url.endsWith('/issues/42/comments?per_page=100'));
+        return [response([comment('<!-- factory-ai-review: ' + runId + ' -->', 'other')]), response(reviews)];
+      case 'Read PR Files':
+        assert.ok(url.endsWith('/pulls/42/files?per_page=100'));
+        return response([{ filename: 'amount.js', patch: '+return amount !== 0;' }]);
+      case 'Generate AI Review': {
+        assert.equal(url, 'https://api.openai.com/v1/chat/completions');
+        assert.equal(body.model, 'gpt-4o-mini');
+        assert.equal(body.tools, undefined);
+        const evidence = JSON.parse(body.messages[1].content);
+        assert.equal(evidence.acceptanceCriteria, 'Reject negative amounts.');
+        assert.match(evidence.changes, /amount !== 0/);
+        assert.equal(evidence.summary, 'Implementation summary');
+        return response({ choices: [{ finish_reason: 'stop', message: { content: 'amount.js accepts -1. Require amount > 0.' } }] });
+      }
+      case 'Post AI Review':
+        assert.ok(url.endsWith('/issues/42/comments'));
+        assert.match(body.body, /vejledende/);
+        assert.match(body.body, /accepts -1. Require amount > 0/);
+        reviews.push(comment(body.body));
         return undefined;
       case 'Update Issue Status':
         issueData = { ...issue, labels: labels(...body.labels) };
@@ -322,10 +345,12 @@ test('resumes Done after a lost PR response without reopening or acknowledging e
     }
   };
   assert.equal(fixtureRun(stored, http).at(-1), 'Create Pull Request');
+  assert.equal(fixtureRun(stored, http).at(-1), 'Post AI Review');
   assert.equal(stored.result_processed, undefined);
   assert.equal(fixtureRun(stored, http).at(-1), 'Mark Result Processed');
   assert.deepEqual(issueData.labels, labels('bug', 'Your QA'));
   assert.equal(stored.result_processed, true);
+  assert.equal(reviews.length, 1);
   assert.equal(pulls.length, 1);
 });
 
@@ -354,6 +379,11 @@ test('records independent results and retries a missing Flagged label before QA'
         return response(pull, 201);
       }
       case 'Ensure Flagged Label': return response({}, 422);
+      case 'List PR Comments': return response([]);
+      case 'Post AI Review':
+        assert.ok(url.endsWith('/issues/31/comments'));
+        assert.match(body.body, /Acceptance Criteria mangler/);
+        return response(body, 201);
       case 'Flag Pull Request':
         assert.ok(url.endsWith('/issues/31/labels'));
         assert.deepEqual(body.labels, ['Flagged']);
@@ -412,4 +442,27 @@ test('closure during the final timeline read is observed before writing status l
   assert.ok(visited.indexOf('Refresh Linked Issue') > visited.indexOf('Refresh Issue Timeline'));
   assert.ok(!visited.includes('Update Issue Status'));
   assert.equal(stored.result_processed, true);
+});
+
+test('reports limited evidence and retries incomplete or refused model answers', () => {
+  const plan = { summary: 'Updated validation', criteria: 'Reject negative amounts.', reviewMarker: 'marker', pullNumber: 42 };
+  const upstream = { 'Plan AI Review': plan };
+  const [evidence] = run('Prepare Review Evidence', [
+    response([{ filename: 'amount.js', patch: '+return amount >= 0;' }]),
+    response([{ filename: 'icon.png' }]),
+  ], upstream);
+  assert.equal(evidence.incomplete, true);
+  assert.match(evidence.changes, /amount >= 0/);
+  upstream['Prepare Review Evidence'] = evidence;
+  const format = (content, finish_reason = 'stop', refusal = null) =>
+    run('Format AI Review', [response({ choices: [{ finish_reason, message: { content, refusal } }] })], upstream)[0];
+  for (const bad of [format(' '), format('Partial', 'length'), format('Text', 'stop', 'Refused')]) {
+    assert.equal(bad.ready, false);
+    assert.equal(bad.commentBody, undefined);
+  }
+  const good = format('No visible deviations.');
+  assert.match(good.commentBody, /No visible deviations/);
+  assert.match(good.commentBody, /Kun dele/);
+  assert.equal(next('Review Ready', 1)[0], loop);
+  assert.equal(next('Review Recorded', 1)[0], loop);
 });
