@@ -150,7 +150,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const rows = $input.all();\nconst newestByIssue = new Map();\nconst newestByRun = new Map();\nfor (const { json: row } of rows) {\n  if (!Number.isSafeInteger(row.id) || !Number.isSafeInteger(row.issue_number)) continue;\n  newestByIssue.set(row.issue_number, Math.max(newestByIssue.get(row.issue_number) ?? 0, row.id));\n  if (typeof row.run_id === 'string') {\n    newestByRun.set(row.run_id, Math.max(newestByRun.get(row.run_id) ?? 0, row.id));\n  }\n}\nreturn rows.flatMap(({ json: row }, index) => {\n  if (row.result_processed === true || !Number.isSafeInteger(row.id) ||\n      !Number.isSafeInteger(row.issue_number) || row.issue_number < 1 ||\n      row.branch !== 'issue-' + row.issue_number ||\n      typeof row.run_id !== 'string' || !/^[a-f0-9]{32}$/.test(row.run_id) ||\n      newestByRun.get(row.run_id) !== row.id) return [];\n  return [{ json: {\n    id: row.id, issue_number: row.issue_number, branch: row.branch, run_id: row.run_id,\n    dispatchCreatedAt: row.createdAt, storedStatus: row.status,\n    superseded: newestByIssue.get(row.issue_number) !== row.id,\n  }, pairedItem: { item: index } }];\n});"
+        "jsCode": "const rows = $input.all();\nconst newestByIssue = new Map();\nconst newestByRun = new Map();\nfor (const { json: row } of rows) {\n  if (!Number.isSafeInteger(row.id) || !Number.isSafeInteger(row.issue_number)) continue;\n  newestByIssue.set(row.issue_number, Math.max(newestByIssue.get(row.issue_number) ?? 0, row.id));\n  if (typeof row.run_id === 'string') {\n    newestByRun.set(row.run_id, Math.max(newestByRun.get(row.run_id) ?? 0, row.id));\n  }\n}\nreturn rows.flatMap(({ json: row }, index) => {\n  if (row.result_processed === true || !Number.isSafeInteger(row.id) ||\n      !Number.isSafeInteger(row.issue_number) || row.issue_number < 1 ||\n      row.branch !== 'issue-' + row.issue_number ||\n      typeof row.run_id !== 'string' || !/^[a-f0-9]{32}$/.test(row.run_id) ||\n      newestByRun.get(row.run_id) !== row.id) return [];\n  return [{ json: {\n    id: row.id, issue_number: row.issue_number, branch: row.branch, run_id: row.run_id,\n    specification: row.specification, dispatchCreatedAt: row.createdAt, storedStatus: row.status,\n    superseded: newestByIssue.get(row.issue_number) !== row.id,\n  }, pairedItem: { item: index } }];\n});"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -930,7 +930,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const plan = $(\"Plan Pull Request\").itemMatching(0).json;\nconst pull = plan.existingPull ?? $input.first().json.body;\nif (plan.validation && (!Number.isSafeInteger(pull?.number) || pull.number < 1)) {\n  throw new Error(\"Missing pull request number\");\n}\nreturn [{ json: { ...plan, pullNumber: pull?.number,\n  needsFlag: Boolean(plan.validation?.flagged && !pull?.labels?.some(label => label.name === 'Flagged')),\n}, pairedItem: { item: 0 } }];"
+        "jsCode": "const plan = $(\"Plan Pull Request\").itemMatching(0).json;\nconst pull = plan.existingPull ?? $input.first().json.body;\nif ((!Number.isSafeInteger(pull?.number) || pull.number < 1)) {\n  throw new Error(\"Missing pull request number\");\n}\nreturn [{ json: { ...plan, pullNumber: pull?.number,\n  needsFlag: Boolean(plan.validation?.flagged && !pull?.labels?.some(label => label.name === 'Flagged')),\n}, pairedItem: { item: 0 } }];"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -1729,6 +1729,96 @@
       ],
       "id": "af8f726f-7bc4-49fe-919f-f786e83dc3f4",
       "name": "PR Validation Recorded"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "6339f9db-ec20-42a7-b62d-efe1a5161b61",
+              "leftValue": "={{ $json.recorded === true ? \"yes\" : \"no\" }}",
+              "rightValue": "yes",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        6496,
+        -1344
+      ],
+      "id": "ea7c6f79-6e54-4cde-8299-19734c1f9d8c",
+      "name": "Review Recorded"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "factoryAIReview1",
+          "mode": "list",
+          "cachedResultName": "AI Review Workflow"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "request": "={{ $(\"Acquire Task Lock\").first().json.owner === String($execution.id) ? JSON.stringify({ action: $json.action, pullNumber: $json.pullNumber, run_id: $json.run_id, specification: $json.specification, summary: $json.summary, validation: $json.validation }) : \"\" }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "request",
+              "displayName": "request",
+              "required": true,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        },
+        "source": "database",
+        "mode": "once"
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        6272,
+        -1344
+      ],
+      "id": "ab0ff6aa-a115-4336-a808-d82c5095d27e",
+      "name": "Run AI Review",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: $(\"Confirm PR Validation\").itemMatching(0).json, pairedItem: { item: 0 } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6720,
+        -1344
+      ],
+      "id": "4ffc20f5-ff86-4584-899b-cc0e0d303c01",
+      "name": "Restore QA Transition"
     }
   ],
   "pinData": {},
@@ -2525,7 +2615,7 @@
       "main": [
         [
           {
-            "node": "Prepare Status Update",
+            "node": "Run AI Review",
             "type": "main",
             "index": 0
           }
@@ -2533,6 +2623,53 @@
         [
           {
             "node": "For Each Runner Task",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Review Recorded": {
+      "main": [
+        [
+          {
+            "node": "Restore QA Transition",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "For Each Runner Task",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run AI Review": {
+      "main": [
+        [
+          {
+            "node": "Review Recorded",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "For Each Runner Task",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore QA Transition": {
+      "main": [
+        [
+          {
+            "node": "Prepare Status Update",
             "type": "main",
             "index": 0
           }
