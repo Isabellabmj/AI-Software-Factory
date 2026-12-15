@@ -94,7 +94,14 @@ class Store:
     def claim(self):
         with closing(self.connect()) as db, db:
             row = db.execute("UPDATE tasks SET phase = 'Running' WHERE phase = 'Queued' RETURNING *").fetchone()
-            return dict(row) if row else None
+            if not row:
+                return None
+            # Keep requiring PR feedback across Question and Stuck retries.
+            prior_done = db.execute(
+                "SELECT 1 FROM tasks WHERE issue_id = ? AND phase = 'Done' LIMIT 1",
+                (row["issue_id"],),
+            ).fetchone()
+            return dict(row, requires_feedback=prior_done is not None)
 
     def finish(self, run_id, result):
         with closing(self.connect()) as db, db:
