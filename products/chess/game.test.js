@@ -78,9 +78,9 @@ function gameAt(pieces, turn = 'white') {
   return createGame({ position, turn });
 }
 
-function play(game, from, to) {
+function play(game, from, to, promotion) {
   game.selectSquare(squareIndex(from));
-  game.selectSquare(squareIndex(to));
+  game.selectSquare(squareIndex(to), promotion);
 }
 
 const kings = [['a1', 'white', 'king'], ['h8', 'black', 'king']];
@@ -175,6 +175,92 @@ test('checkmate and stalemate are reported and end the game', () => {
     assert.deepEqual(game.board, before);
     assert.equal(game.moveCount, 1);
   }
+});
+
+test('castling moves king and rook for both sides when legal', () => {
+  const whiteCastle = gameAt([
+    ['e1', 'white', 'king'], ['h1', 'white', 'rook'], ['a8', 'black', 'king'],
+  ]);
+  play(whiteCastle, 'e1', 'g1');
+  assert.equal(whiteCastle.error, null);
+  assert.deepEqual(whiteCastle.board[squareIndex('g1')], { color: 'white', type: 'king' });
+  assert.deepEqual(whiteCastle.board[squareIndex('f1')], { color: 'white', type: 'rook' });
+
+  const blackCastle = gameAt([
+    ['e1', 'white', 'king'], ['e8', 'black', 'king'], ['a8', 'black', 'rook'],
+  ], 'black');
+  play(blackCastle, 'e8', 'c8');
+  assert.equal(blackCastle.error, null);
+  assert.deepEqual(blackCastle.board[squareIndex('c8')], { color: 'black', type: 'king' });
+  assert.deepEqual(blackCastle.board[squareIndex('d8')], { color: 'black', type: 'rook' });
+});
+
+test('castling is blocked by checks, attacked transit squares and moved king', () => {
+  const checked = gameAt([
+    ['e1', 'white', 'king'], ['h1', 'white', 'rook'], ['e8', 'black', 'rook'], ['a8', 'black', 'king'],
+  ]);
+  play(checked, 'e1', 'g1');
+  assert.equal(checked.error, 'Ulovligt træk.');
+
+  const attackedPath = gameAt([
+    ['e1', 'white', 'king'], ['h1', 'white', 'rook'], ['f8', 'black', 'rook'], ['a8', 'black', 'king'],
+  ]);
+  play(attackedPath, 'e1', 'g1');
+  assert.equal(attackedPath.error, 'Ulovligt træk.');
+
+  const movedKing = gameAt([
+    ['e1', 'white', 'king'], ['h1', 'white', 'rook'], ['a8', 'black', 'king'],
+  ]);
+  play(movedKing, 'e1', 'f1');
+  play(movedKing, 'a8', 'a7');
+  play(movedKing, 'f1', 'e1');
+  play(movedKing, 'a7', 'a8');
+  play(movedKing, 'e1', 'g1');
+  assert.equal(movedKing.error, 'Ulovligt træk.');
+});
+
+test('en passant is legal immediately after a two-square pawn move', () => {
+  const game = gameAt([
+    ['e1', 'white', 'king'], ['a8', 'black', 'king'], ['e5', 'white', 'pawn'], ['d7', 'black', 'pawn'],
+  ], 'black');
+  play(game, 'd7', 'd5');
+  assert.equal(game.error, null);
+  play(game, 'e5', 'd6');
+  assert.equal(game.error, null);
+  assert.deepEqual(game.board[squareIndex('d6')], { color: 'white', type: 'pawn' });
+  assert.equal(game.board[squareIndex('d5')], null);
+});
+
+test('en passant is not legal after waiting one move', () => {
+  const game = gameAt([
+    ['e1', 'white', 'king'], ['a8', 'black', 'king'],
+    ['e5', 'white', 'pawn'], ['d7', 'black', 'pawn'], ['h2', 'white', 'rook'], ['h7', 'black', 'rook'],
+  ], 'black');
+  play(game, 'd7', 'd5');
+  play(game, 'h2', 'h3');
+  play(game, 'h7', 'h6');
+  play(game, 'e5', 'd6');
+  assert.equal(game.error, 'Ulovligt træk.');
+  assert.deepEqual(game.board[squareIndex('d5')], { color: 'black', type: 'pawn' });
+  assert.deepEqual(game.board[squareIndex('e5')], { color: 'white', type: 'pawn' });
+});
+
+test('pawn promotion supports all non-king choices and rejects invalid promotion', () => {
+  for (const promoted of ['queen', 'rook', 'bishop', 'knight']) {
+    const game = gameAt([
+      ['e1', 'white', 'king'], ['h8', 'black', 'king'], ['a7', 'white', 'pawn'],
+    ]);
+    play(game, 'a7', 'a8', promoted);
+    assert.equal(game.error, null);
+    assert.deepEqual(game.board[squareIndex('a8')], { color: 'white', type: promoted });
+  }
+
+  const invalid = gameAt([
+    ['e1', 'white', 'king'], ['h8', 'black', 'king'], ['a7', 'white', 'pawn'],
+  ]);
+  play(invalid, 'a7', 'a8', 'king');
+  assert.equal(invalid.error, 'Ulovligt træk.');
+  assert.deepEqual(invalid.board[squareIndex('a7')], { color: 'white', type: 'pawn' });
 });
 
 test('browser scripts render the board and update it when squares are clicked', () => {

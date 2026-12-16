@@ -15,13 +15,33 @@ const pieces = {
 };
 const colors = { white: 'Hvid', black: 'Sort' };
 
+function choosePromotion() {
+  if (typeof prompt !== 'function') return 'queen';
+  const choice = prompt('Vælg forvandling (dronning, tårn, løber, springer):', 'dronning');
+  const promotions = {
+    dronning: 'queen',
+    tårn: 'rook',
+    løber: 'bishop',
+    springer: 'knight',
+  };
+  return promotions[(choice ?? '').trim().toLowerCase()] ?? 'queen';
+}
+
 const squares = game.board.map((_, index) => {
   const square = document.createElement('button');
   square.type = 'button';
   square.className = 'square';
   if ((Math.floor(index / 8) + index % 8) % 2 !== 0) square.classList.add('dark');
   square.addEventListener('click', () => {
-    game.selectSquare(index);
+    let promotion = 'queen';
+    if (game.selected !== null) {
+      const selectedPiece = game.board[game.selected];
+      const destinationRow = Math.floor(index / 8);
+      if (selectedPiece?.type === 'pawn' && destinationRow === (selectedPiece.color === 'white' ? 0 : 7)) {
+        promotion = choosePromotion();
+      }
+    }
+    game.selectSquare(index, promotion);
     render();
   });
   boardElement.append(square);
