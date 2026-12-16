@@ -4,6 +4,8 @@ const game = createGame();
 const boardElement = document.querySelector('#board');
 const turnElement = document.querySelector('#turn');
 const moveCountElement = document.querySelector('#move-count');
+const whiteTimerElement = document.querySelector('#timer-white');
+const blackTimerElement = document.querySelector('#timer-black');
 const errorElement = document.querySelector('#move-error');
 const saveButton = document.querySelector('#save-game');
 const loadButton = document.querySelector('#load-game');
@@ -19,6 +21,13 @@ const pieces = {
 };
 const colors = { white: 'Hvid', black: 'Sort' };
 let storageFeedback = '';
+
+function formatTime(milliseconds) {
+  const totalSeconds = Math.ceil(Math.max(0, milliseconds) / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return String(minutes).padStart(2, '0') + ':' + String(seconds).padStart(2, '0');
+}
 
 function choosePromotion() {
   if (typeof prompt !== 'function') return 'queen';
@@ -60,6 +69,8 @@ function render() {
     check: turnText + ' (skak)',
     checkmate: 'Skakmat. ' + colors[game.turn === 'white' ? 'black' : 'white'] + ' vinder.',
     stalemate: 'Pat. Spillet er remis.',
+    timeout: 'Tiden er udløbet for ' + colors[game.timeoutLoser] + '. ' +
+      colors[game.timeoutLoser === 'white' ? 'black' : 'white'] + ' vinder.',
   }[game.status];
   if (turnElement.textContent !== status) turnElement.textContent = status;
   const error = game.error ?? '';
@@ -69,6 +80,14 @@ function render() {
   }
   const moveCountText = 'Antal træk: ' + game.moveCount;
   if (moveCountElement.textContent !== moveCountText) moveCountElement.textContent = moveCountText;
+  const whiteTimeText = formatTime(game.remainingTimeMs.white);
+  const blackTimeText = formatTime(game.remainingTimeMs.black);
+  if (whiteTimerElement.textContent !== whiteTimeText) whiteTimerElement.textContent = whiteTimeText;
+  if (blackTimerElement.textContent !== blackTimeText) blackTimerElement.textContent = blackTimeText;
+  const whiteActive = game.status === 'active' || game.status === 'check' ? game.turn === 'white' : false;
+  const blackActive = game.status === 'active' || game.status === 'check' ? game.turn === 'black' : false;
+  whiteTimerElement.dataset.active = String(whiteActive);
+  blackTimerElement.dataset.active = String(blackActive);
   game.board.forEach((piece, index) => {
     const square = squares[index];
     const coordinate = 'abcdefgh'[index % 8] + (8 - Math.floor(index / 8));
@@ -110,5 +129,10 @@ function loadGame() {
 
 saveButton.addEventListener('click', saveGame);
 loadButton.addEventListener('click', loadGame);
+
+setInterval(() => {
+  game.tick();
+  render();
+}, 250);
 
 render();

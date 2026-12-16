@@ -22,6 +22,7 @@ test('all 64 squares have the correct starting positions', () => {
   assert.equal(game.turn, 'white');
   assert.equal(game.selected, null);
   assert.equal(game.moveCount, 0);
+  assert.deepEqual(game.remainingTimeMs, { white: 3600000, black: 3600000 });
 });
 
 test('only the current player can select a piece, and selection can change or clear', () => {
@@ -280,10 +281,64 @@ test('saved game state can be restored exactly, including move count and board',
   assert.deepEqual(restored.getState(), savedState);
 });
 
+test('timer starts at 60 minutes and counts down only for the player in turn', () => {
+  let now = 1000;
+  const game = createGame({ now: () => now });
+  assert.deepEqual(game.remainingTimeMs, { white: 3600000, black: 3600000 });
+
+  now += 5000;
+  game.tick();
+  assert.deepEqual(game.remainingTimeMs, { white: 3595000, black: 3600000 });
+
+  play(game, 'e2', 'e4');
+  assert.equal(game.turn, 'black');
+
+  now += 2000;
+  game.tick();
+  assert.deepEqual(game.remainingTimeMs, { white: 3595000, black: 3598000 });
+});
+
+test('game ends automatically when a timer reaches zero', () => {
+  let now = 0;
+  const game = createGame({ now: () => now, initialTimeMs: 3000 });
+  now += 3000;
+  game.tick();
+
+  assert.equal(game.status, 'timeout');
+  assert.equal(game.timeoutLoser, 'white');
+
+  play(game, 'e2', 'e4');
+  assert.equal(game.error, 'Spillet er slut.');
+  assert.equal(game.moveCount, 0);
+});
+
+test('loaded timers continue from saved values without counting closed time', () => {
+  let now = 0;
+  const game = createGame({ now: () => now });
+  now += 7000;
+  game.tick();
+  play(game, 'e2', 'e4');
+  const savedState = game.getState();
+
+  let restoredNow = 999999;
+  const restored = createGame({ now: () => restoredNow });
+  restored.setState(savedState);
+  assert.deepEqual(restored.remainingTimeMs, savedState.remainingTimeMs);
+
+  restoredNow += 1500;
+  restored.tick();
+  assert.deepEqual(restored.remainingTimeMs, {
+    white: savedState.remainingTimeMs.white,
+    black: savedState.remainingTimeMs.black - 1500,
+  });
+});
+
 test('browser scripts render the board and update it when squares are clicked', () => {
   const squares = [];
   const turn = {};
   const moveCount = {};
+  const whiteTimer = { dataset: {} };
+  const blackTimer = { dataset: {} };
   const error = {};
   const storageFeedback = {};
   const saveButton = {};
@@ -294,11 +349,20 @@ test('browser scripts render the board and update it when squares are clicked', 
     setItem(key, value) { storage[key] = String(value); },
     getItem(key) { return Object.prototype.hasOwnProperty.call(storage, key) ? storage[key] : null; },
   };
+  const clock = { now: 0 };
+  const Date = { now: () => clock.now };
+  let timerCallback = null;
+  const setInterval = callback => {
+    timerCallback = callback;
+    return 1;
+  };
   const document = {
     querySelector: selector => ({
       '#board': board,
       '#turn': turn,
       '#move-count': moveCount,
+      '#timer-white': whiteTimer,
+      '#timer-black': blackTimer,
       '#move-error': error,
       '#storage-feedback': storageFeedback,
       '#save-game': saveButton,
@@ -326,15 +390,18 @@ test('browser scripts render the board and update it when squares are clicked', 
     };
   }
 
-  const context = createContext({ document, localStorage });
+  const context = createContext({ document, localStorage, Date, setInterval });
   for (const script of ['game.js', 'ui.js']) {
     runInContext(readFileSync(join(__dirname, script), 'utf8'), context, { filename: script });
   }
+  assert.equal(typeof timerCallback, 'function');
   assert.equal(squares.length, 64);
   assert.match(readFileSync(join(__dirname, 'index.html'), 'utf8'), /id="move-count"/);
   assert.match(readFileSync(join(__dirname, 'index.html'), 'utf8'), />Gem spil</);
   assert.match(readFileSync(join(__dirname, 'index.html'), 'utf8'), />Indlæs spil</);
   assert.equal(moveCount.textContent, 'Antal træk: 0');
+  assert.equal(whiteTimer.textContent, '60:00');
+  assert.equal(blackTimer.textContent, '60:00');
   assert.equal(squares.filter(square => square.textContent).length, 32);
   const darkSquares = squares.flatMap((square, index) => square.classList.has('dark') ? [index] : []);
   assert.equal(darkSquares.length, 32);
@@ -342,6 +409,10 @@ test('browser scripts render the board and update it when squares are clicked', 
   assert.equal(squares[4].attributes['aria-label'], 'e8, sort konge');
   assert.equal(squares[60].attributes['aria-label'], 'e1, hvid konge');
   assert.equal(turn.textContent, 'Hvid i træk');
+  clock.now = 1000;
+  timerCallback();
+  assert.equal(whiteTimer.textContent, '59:59');
+  assert.equal(blackTimer.textContent, '60:00');
   squares[8].click();
   assert.equal(squares[8].attributes['aria-pressed'], 'false');
   squares[48].click();
