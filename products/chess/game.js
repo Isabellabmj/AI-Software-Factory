@@ -3,6 +3,7 @@
 const opposite = color => color === 'white' ? 'black' : 'white';
 const playerColors = ['white', 'black'];
 const pieceTypes = ['king', 'queen', 'rook', 'bishop', 'knight', 'pawn'];
+const defaultTimeLimitMs = 60 * 60 * 1000;
 const castlingStarts = {
   white: { king: 60, kingSideRook: 63, queenSideRook: 56 },
   black: { king: 4, kingSideRook: 7, queenSideRook: 0 },
@@ -34,6 +35,14 @@ function validateState(state) {
   if (!state || typeof state !== 'object') return false;
   if (!Array.isArray(state.board) || state.board.length !== 64) return false;
   if (!playerColors.includes(state.turn) || !Number.isInteger(state.moveCount) || state.moveCount < 0) return false;
+
+  if (state.remainingTimeMs !== undefined) {
+    if (!state.remainingTimeMs || typeof state.remainingTimeMs !== 'object') return false;
+    for (const color of playerColors) {
+      const time = state.remainingTimeMs[color];
+      if (!Number.isInteger(time) || time < 0) return false;
+    }
+  }
 
   const kings = { white: 0, black: 0 };
   for (const piece of state.board) {
@@ -219,11 +228,24 @@ function positionStatus(board, state, turn) {
   return checked ? 'checkmate' : 'stalemate';
 }
 
-function createGame({ position, turn = 'white' } = {}) {
+function finishedStatus(status) {
+  return status === 'checkmate' || status === 'stalemate' || status === 'timeout';
+}
+
+function createGame({
+  position,
+  turn = 'white',
+  initialTimeMs = defaultTimeLimitMs,
+  now = () => Date.now(),
+} = {}) {
   if (position && (position.length !== 64 || playerColors.some(color =>
     position.filter(piece => piece?.color === color && piece.type === 'king').length !== 1))) {
     throw new TypeError('En position skal have 64 felter og én konge af hver farve.');
   }
+  if (!Number.isInteger(initialTimeMs) || initialTimeMs <= 0) {
+    throw new TypeError('Starttiden skal være et positivt heltal i millisekunder.');
+  }
+  if (typeof now !== 'function') throw new TypeError('now skal være en funktion.');
   const backRank = ['rook', 'knight', 'bishop', 'queen', 'king', 'bishop', 'knight', 'rook'];
   const rank = (color, types) => types.map(type => ({ color, type }));
   const pawns = Array(8).fill('pawn');
@@ -243,6 +265,29 @@ function createGame({ position, turn = 'white' } = {}) {
   let moveCount = 0;
   let status = positionStatus(board, state, turn);
   let error = null;
+  let timeoutLoser = null;
+  let timerLastUpdatedMs = now();
+  let remainingTimeMs = {
+    white: initialTimeMs,
+    black: initialTimeMs,
+  };
+
+  function applyTimeoutIfNeeded() {
+    if (remainingTimeMs.white > 0 && remainingTimeMs.black > 0) return false;
+    timeoutLoser = remainingTimeMs[turn] === 0 ? turn : opposite(turn);
+    status = 'timeout';
+    selected = null;
+    return true;
+  }
+
+  function applyElapsedTime(nowMs) {
+    if (finishedStatus(status) || timerLastUpdatedMs === null) return;
+    const elapsedMs = Math.max(0, Math.floor(nowMs - timerLastUpdatedMs));
+    timerLastUpdatedMs = nowMs;
+    if (elapsedMs === 0) return;
+    remainingTimeMs[turn] = Math.max(0, remainingTimeMs[turn] - elapsedMs);
+    applyTimeoutIfNeeded();
+  }
 
   return {
     get board() { return board.map(piece => piece && { ...piece }); },
@@ -251,11 +296,29 @@ function createGame({ position, turn = 'white' } = {}) {
     get moveCount() { return moveCount; },
     get status() { return status; },
     get error() { return error; },
+    get timeoutLoser() { return timeoutLoser; },
+    get remainingTimeMs() {
+      return {
+        white: remainingTimeMs.white,
+        black: remainingTimeMs.black,
+      };
+    },
+    tick(nowMs = now()) {
+      applyElapsedTime(nowMs);
+      return {
+        white: remainingTimeMs.white,
+        black: remainingTimeMs.black,
+      };
+    },
     getState() {
       return {
         board: cloneBoard(board),
         moveCount,
         turn,
+        remainingTimeMs: {
+          white: remainingTimeMs.white,
+          black: remainingTimeMs.black,
+        },
         castlingRights: cloneCastlingRights(state.castlingRights),
         enPassantSquare: state.enPassantSquare,
         enPassantPawnSquare: state.enPassantPawnSquare,
@@ -271,13 +334,26 @@ function createGame({ position, turn = 'white' } = {}) {
       state.castlingRights = cloneCastlingRights(nextState.castlingRights);
       state.enPassantSquare = nextState.enPassantSquare;
       state.enPassantPawnSquare = nextState.enPassantPawnSquare;
+      if (nextState.remainingTimeMs) {
+        remainingTimeMs = {
+          white: nextState.remainingTimeMs.white,
+          black: nextState.remainingTimeMs.black,
+        };
+      } else {
+        remainingTimeMs = { white: initialTimeMs, black: initialTimeMs };
+      }
+      timerLastUpdatedMs = now();
       selected = null;
+      timeoutLoser = null;
       status = positionStatus(board, state, turn);
+      applyTimeoutIfNeeded();
       error = null;
     },
     selectSquare(index, promotion = 'queen') {
       error = null;
-      if (status === 'checkmate' || status === 'stalemate') {
+      const nowMs = now();
+      applyElapsedTime(nowMs);
+      if (finishedStatus(status)) {
         error = 'Spillet er slut.';
         return;
       }
@@ -320,6 +396,7 @@ function createGame({ position, turn = 'white' } = {}) {
         turn = opposite(turn);
         moveCount += 1;
         status = positionStatus(board, state, turn);
+        timerLastUpdatedMs = nowMs;
       }
     },
   };
