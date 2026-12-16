@@ -1,6 +1,11 @@
 'use strict';
 
 const opposite = color => color === 'white' ? 'black' : 'white';
+const castlingStarts = {
+  white: { king: 60, kingSideRook: 63, queenSideRook: 56 },
+  black: { king: 4, kingSideRook: 7, queenSideRook: 0 },
+};
+const promotionTypes = ['queen', 'rook', 'bishop', 'knight'];
 
 function followsMovement(board, from, to, attackOnly = false) {
   if (from === to) return false;
@@ -33,28 +38,126 @@ function followsMovement(board, from, to, attackOnly = false) {
   return true;
 }
 
+function castleSide(from, to, color) {
+  if (from !== castlingStarts[color].king || Math.abs(to - from) !== 2) return null;
+  return to > from ? 'kingSide' : 'queenSide';
+}
+
+function initialCastlingRights(board) {
+  const rights = {
+    white: { kingSide: false, queenSide: false },
+    black: { kingSide: false, queenSide: false },
+  };
+  for (const color of ['white', 'black']) {
+    const starts = castlingStarts[color];
+    const king = board[starts.king];
+    if (!king || king.type !== 'king' || king.color !== color) continue;
+    const kingSideRook = board[starts.kingSideRook];
+    const queenSideRook = board[starts.queenSideRook];
+    rights[color].kingSide = kingSideRook?.type === 'rook' && kingSideRook.color === color;
+    rights[color].queenSide = queenSideRook?.type === 'rook' && queenSideRook.color === color;
+  }
+  return rights;
+}
+
+function disableCastlingByRookSquare(castlingRights, color, square) {
+  const starts = castlingStarts[color];
+  if (square === starts.kingSideRook) castlingRights[color].kingSide = false;
+  if (square === starts.queenSideRook) castlingRights[color].queenSide = false;
+}
+
+function applyMove(board, move) {
+  const nextBoard = board.slice();
+  nextBoard[move.from] = null;
+  if (move.special === 'enPassant') nextBoard[move.capturedPawnSquare] = null;
+  if (move.special === 'castle') {
+    nextBoard[move.rookTo] = nextBoard[move.rookFrom];
+    nextBoard[move.rookFrom] = null;
+  }
+  const nextPiece = move.promotion ? { ...move.piece, type: move.promotion } : move.piece;
+  nextBoard[move.to] = nextPiece;
+  return nextBoard;
+}
+
+function moveDefinition(board, state, from, to, promotion = 'queen') {
+  const piece = board[from];
+  const target = board[to];
+  if (!piece || target?.color === piece.color || target?.type === 'king') return null;
+
+  if (piece.type === 'king') {
+    const side = castleSide(from, to, piece.color);
+    if (side) {
+      const rights = state.castlingRights[piece.color];
+      if (!rights[side]) return null;
+      const starts = castlingStarts[piece.color];
+      const rookFrom = side === 'kingSide' ? starts.kingSideRook : starts.queenSideRook;
+      const rookTo = side === 'kingSide' ? to - 1 : to + 1;
+      const rook = board[rookFrom];
+      if (!rook || rook.type !== 'rook' || rook.color !== piece.color) return null;
+      const step = side === 'kingSide' ? 1 : -1;
+      for (let square = from + step; square !== rookFrom; square += step) {
+        if (board[square]) return null;
+      }
+      if (inCheck(board, piece.color)) return null;
+      const throughBoard = board.slice();
+      throughBoard[from] = null;
+      throughBoard[from + step] = piece;
+      if (inCheck(throughBoard, piece.color)) return null;
+      const finishBoard = board.slice();
+      finishBoard[from] = null;
+      finishBoard[to] = piece;
+      if (inCheck(finishBoard, piece.color)) return null;
+      return { from, to, piece, special: 'castle', rookFrom, rookTo };
+    }
+  }
+
+  if (piece.type === 'pawn' && !target && Math.abs(to % 8 - from % 8) === 1) {
+    const direction = piece.color === 'white' ? -8 : 8;
+    if (to - from === direction + 1 || to - from === direction - 1) {
+      if (to === state.enPassantSquare && board[state.enPassantPawnSquare]?.type === 'pawn' &&
+          board[state.enPassantPawnSquare]?.color === opposite(piece.color)) {
+        return {
+          from,
+          to,
+          piece,
+          special: 'enPassant',
+          capturedPawnSquare: state.enPassantPawnSquare,
+          promotion: null,
+        };
+      }
+      return null;
+    }
+  }
+
+  if (!followsMovement(board, from, to)) return null;
+
+  const promotionRow = piece.color === 'white' ? 0 : 7;
+  if (piece.type === 'pawn' && Math.floor(to / 8) === promotionRow) {
+    if (!promotionTypes.includes(promotion)) return null;
+    return { from, to, piece, special: 'normal', promotion };
+  }
+
+  return { from, to, piece, special: 'normal', promotion: null };
+}
+
 function inCheck(board, color) {
   const king = board.findIndex(piece => piece?.color === color && piece.type === 'king');
   return board.some((piece, from) =>
     piece?.color === opposite(color) && followsMovement(board, from, king, true));
 }
 
-function isLegalMove(board, from, to) {
-  const piece = board[from];
-  const target = board[to];
-  if (target?.color === piece.color || target?.type === 'king' ||
-      !followsMovement(board, from, to)) return false;
-
-  const nextBoard = board.slice();
-  nextBoard[to] = piece;
-  nextBoard[from] = null;
-  return !inCheck(nextBoard, piece.color);
+function isLegalMove(board, state, from, to, promotion) {
+  const move = moveDefinition(board, state, from, to, promotion);
+  if (!move) return null;
+  const nextBoard = applyMove(board, move);
+  if (inCheck(nextBoard, move.piece.color)) return null;
+  return move;
 }
 
-function positionStatus(board, turn) {
+function positionStatus(board, state, turn) {
   const checked = inCheck(board, turn);
   const canMove = board.some((piece, from) =>
-    piece?.color === turn && board.some((_, to) => isLegalMove(board, from, to)));
+    piece?.color === turn && board.some((_, to) => isLegalMove(board, state, from, to)));
   if (canMove) return checked ? 'check' : 'active';
   return checked ? 'checkmate' : 'stalemate';
 }
@@ -74,9 +177,14 @@ function createGame({ position, turn = 'white' } = {}) {
     ...rank('white', pawns),
     ...rank('white', backRank),
   ];
+  const state = {
+    castlingRights: initialCastlingRights(board),
+    enPassantSquare: null,
+    enPassantPawnSquare: null,
+  };
   let selected = null;
   let moveCount = 0;
-  let status = positionStatus(board, turn);
+  let status = positionStatus(board, state, turn);
   let error = null;
 
   return {
@@ -86,7 +194,7 @@ function createGame({ position, turn = 'white' } = {}) {
     get moveCount() { return moveCount; },
     get status() { return status; },
     get error() { return error; },
-    selectSquare(index) {
+    selectSquare(index, promotion = 'queen') {
       error = null;
       if (status === 'checkmate' || status === 'stalemate') {
         error = 'Spillet er slut.';
@@ -100,16 +208,37 @@ function createGame({ position, turn = 'white' } = {}) {
       if (board[index]?.color === turn) {
         selected = selected === index ? null : index;
       } else if (selected !== null) {
-        if (!isLegalMove(board, selected, index)) {
+        const move = isLegalMove(board, state, selected, index, promotion);
+        if (!move) {
           error = 'Ulovligt træk.';
           return;
         }
-        board[index] = board[selected];
-        board[selected] = null;
+        const captured = move.special === 'enPassant' ? board[move.capturedPawnSquare] : board[index];
+        const nextBoard = applyMove(board, move);
+        for (let square = 0; square < board.length; square += 1) board[square] = nextBoard[square];
+
+        state.enPassantSquare = null;
+        state.enPassantPawnSquare = null;
+
+        if (move.piece.type === 'king') {
+          state.castlingRights[move.piece.color].kingSide = false;
+          state.castlingRights[move.piece.color].queenSide = false;
+        }
+        if (move.piece.type === 'rook') {
+          disableCastlingByRookSquare(state.castlingRights, move.piece.color, move.from);
+        }
+        if (captured?.type === 'rook') {
+          disableCastlingByRookSquare(state.castlingRights, captured.color, move.special === 'enPassant' ? -1 : move.to);
+        }
+        if (move.piece.type === 'pawn' && Math.abs(move.to - move.from) === 16) {
+          state.enPassantSquare = (move.from + move.to) / 2;
+          state.enPassantPawnSquare = move.to;
+        }
+
         selected = null;
         turn = opposite(turn);
         moveCount += 1;
-        status = positionStatus(board, turn);
+        status = positionStatus(board, state, turn);
       }
     },
   };

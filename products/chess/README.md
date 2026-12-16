@@ -4,7 +4,7 @@
 
 To spillere deler samme computer. Hvid starter. Vælg en af dine brikker, og vælg derefter et tomt felt eller et felt med en modstanders brik. Ved en flytning til et felt med en modstanders brik fjernes modstanderens brik. Derefter skifter turen. Du kan vælge en anden af dine brikker eller trykke på den valgte brik igen for at ophæve valget. Med tastatur bruges Tab til at skifte felt og Enter eller mellemrum til at vælge.
 
-Brikkerne følger deres almindelige bevægelsesregler. Ved et ulovligt træk vises en fejl, og du kan vælge et andet felt. Spillet viser skak og afsluttes ved skakmat eller pat.
+Brikkerne følger deres almindelige bevægelsesregler, inklusive rokade, en passant og bondeforvandling. Ved en bondeforvandling i browseren kan du vælge dronning, tårn, løber eller springer (ukendte valg bliver dronning). Ved et ulovligt træk vises en fejl, og du kan vælge et andet felt. Spillet viser skak og afsluttes ved skakmat eller pat.
 
 ## Automatiserede tests
 
@@ -14,4 +14,4 @@ Brug Node.js 18 eller nyere. Kør fra workspace-roden:
 node --test products/chess/game.test.js
 ```
 
-Testene dækker startpositioner, valg, alle briktypers bevægelser, erobring, turskifte, afvisning af ulovlige træk, skak, skakmat og pat. Grænsefladetesten kører browserens scripts med en simuleret DOM.
+Testene dækker startpositioner, valg, alle briktypers bevægelser, erobring, turskifte, afvisning af ulovlige træk, rokade, en passant, bondeforvandling, skak, skakmat og pat. Grænsefladetesten kører browserens scripts med en simuleret DOM.
