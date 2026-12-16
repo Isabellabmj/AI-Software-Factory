@@ -2,6 +2,7 @@
 
 const opposite = color => color === 'white' ? 'black' : 'white';
 const playerColors = ['white', 'black'];
+const gameTypes = ['human', 'computer'];
 const pieceTypes = ['king', 'queen', 'rook', 'bishop', 'knight', 'pawn'];
 const defaultTimeLimitMs = 60 * 60 * 1000;
 const castlingStarts = {
@@ -35,6 +36,7 @@ function validateState(state) {
   if (!state || typeof state !== 'object') return false;
   if (!Array.isArray(state.board) || state.board.length !== 64) return false;
   if (!playerColors.includes(state.turn) || !Number.isInteger(state.moveCount) || state.moveCount < 0) return false;
+  if (state.gameType !== undefined && !gameTypes.includes(state.gameType)) return false;
 
   if (state.remainingTimeMs !== undefined) {
     if (!state.remainingTimeMs || typeof state.remainingTimeMs !== 'object') return false;
@@ -235,7 +237,9 @@ function finishedStatus(status) {
 function createGame({
   position,
   turn = 'white',
+  gameType = 'human',
   initialTimeMs = defaultTimeLimitMs,
+  random = () => Math.random(),
   now = () => Date.now(),
 } = {}) {
   if (position && (position.length !== 64 || playerColors.some(color =>
@@ -245,6 +249,8 @@ function createGame({
   if (!Number.isInteger(initialTimeMs) || initialTimeMs <= 0) {
     throw new TypeError('Starttiden skal være et positivt heltal i millisekunder.');
   }
+  if (!gameTypes.includes(gameType)) throw new TypeError('Ugyldig spiltype.');
+  if (typeof random !== 'function') throw new TypeError('random skal være en funktion.');
   if (typeof now !== 'function') throw new TypeError('now skal være en funktion.');
   const backRank = ['rook', 'knight', 'bishop', 'queen', 'king', 'bishop', 'knight', 'rook'];
   const rank = (color, types) => types.map(type => ({ color, type }));
@@ -272,6 +278,56 @@ function createGame({
     black: initialTimeMs,
   };
 
+  function legalMovesForCurrentTurn() {
+    const moves = [];
+    for (let from = 0; from < board.length; from += 1) {
+      const piece = board[from];
+      if (!piece || piece.color !== turn) continue;
+      for (let to = 0; to < board.length; to += 1) {
+        if (piece.type === 'pawn' && Math.floor(to / 8) === (piece.color === 'white' ? 0 : 7)) {
+          for (const promotion of promotionTypes) {
+            const move = isLegalMove(board, state, from, to, promotion);
+            if (move) moves.push(move);
+          }
+          continue;
+        }
+        const move = isLegalMove(board, state, from, to);
+        if (move) moves.push(move);
+      }
+    }
+    return moves;
+  }
+
+  function commitMove(move, nowMs) {
+    const captured = move.special === 'enPassant' ? board[move.capturedPawnSquare] : board[move.to];
+    const nextBoard = applyMove(board, move);
+    for (let square = 0; square < board.length; square += 1) board[square] = nextBoard[square];
+
+    state.enPassantSquare = null;
+    state.enPassantPawnSquare = null;
+
+    if (move.piece.type === 'king') {
+      state.castlingRights[move.piece.color].kingSide = false;
+      state.castlingRights[move.piece.color].queenSide = false;
+    }
+    if (move.piece.type === 'rook') {
+      disableCastlingByRookSquare(state.castlingRights, move.piece.color, move.from);
+    }
+    if (captured?.type === 'rook') {
+      disableCastlingByRookSquare(state.castlingRights, captured.color, move.special === 'enPassant' ? -1 : move.to);
+    }
+    if (move.piece.type === 'pawn' && Math.abs(move.to - move.from) === 16) {
+      state.enPassantSquare = (move.from + move.to) / 2;
+      state.enPassantPawnSquare = move.to;
+    }
+
+    selected = null;
+    turn = opposite(turn);
+    moveCount += 1;
+    status = positionStatus(board, state, turn);
+    timerLastUpdatedMs = nowMs;
+  }
+
   function applyTimeoutIfNeeded() {
     if (remainingTimeMs.white > 0 && remainingTimeMs.black > 0) return false;
     timeoutLoser = remainingTimeMs[turn] === 0 ? turn : opposite(turn);
@@ -294,6 +350,7 @@ function createGame({
     get turn() { return turn; },
     get selected() { return selected; },
     get moveCount() { return moveCount; },
+    get gameType() { return gameType; },
     get status() { return status; },
     get error() { return error; },
     get timeoutLoser() { return timeoutLoser; },
@@ -314,6 +371,7 @@ function createGame({
       return {
         board: cloneBoard(board),
         moveCount,
+        gameType,
         turn,
         remainingTimeMs: {
           white: remainingTimeMs.white,
@@ -331,6 +389,7 @@ function createGame({
       }
       moveCount = nextState.moveCount;
       turn = nextState.turn;
+      gameType = nextState.gameType ?? 'human';
       state.castlingRights = cloneCastlingRights(nextState.castlingRights);
       state.enPassantSquare = nextState.enPassantSquare;
       state.enPassantPawnSquare = nextState.enPassantPawnSquare;
@@ -348,6 +407,29 @@ function createGame({
       status = positionStatus(board, state, turn);
       applyTimeoutIfNeeded();
       error = null;
+    },
+    getLegalMoves() {
+      return legalMovesForCurrentTurn().map(move => ({ ...move, piece: { ...move.piece } }));
+    },
+    playRandomMove() {
+      error = null;
+      const nowMs = now();
+      applyElapsedTime(nowMs);
+      if (finishedStatus(status)) {
+        error = 'Spillet er slut.';
+        return null;
+      }
+      const legalMoves = legalMovesForCurrentTurn();
+      if (legalMoves.length === 0) return null;
+      const randomIndex = Math.floor(Math.max(0, random()) * legalMoves.length) % legalMoves.length;
+      const move = legalMoves[randomIndex];
+      commitMove(move, nowMs);
+      return {
+        from: move.from,
+        to: move.to,
+        promotion: move.promotion,
+        special: move.special,
+      };
     },
     selectSquare(index, promotion = 'queen') {
       error = null;
@@ -370,33 +452,7 @@ function createGame({
           error = 'Ulovligt træk.';
           return;
         }
-        const captured = move.special === 'enPassant' ? board[move.capturedPawnSquare] : board[index];
-        const nextBoard = applyMove(board, move);
-        for (let square = 0; square < board.length; square += 1) board[square] = nextBoard[square];
-
-        state.enPassantSquare = null;
-        state.enPassantPawnSquare = null;
-
-        if (move.piece.type === 'king') {
-          state.castlingRights[move.piece.color].kingSide = false;
-          state.castlingRights[move.piece.color].queenSide = false;
-        }
-        if (move.piece.type === 'rook') {
-          disableCastlingByRookSquare(state.castlingRights, move.piece.color, move.from);
-        }
-        if (captured?.type === 'rook') {
-          disableCastlingByRookSquare(state.castlingRights, captured.color, move.special === 'enPassant' ? -1 : move.to);
-        }
-        if (move.piece.type === 'pawn' && Math.abs(move.to - move.from) === 16) {
-          state.enPassantSquare = (move.from + move.to) / 2;
-          state.enPassantPawnSquare = move.to;
-        }
-
-        selected = null;
-        turn = opposite(turn);
-        moveCount += 1;
-        status = positionStatus(board, state, turn);
-        timerLastUpdatedMs = nowMs;
+        commitMove(move, nowMs);
       }
     },
   };

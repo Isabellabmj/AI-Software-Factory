@@ -22,6 +22,7 @@ test('all 64 squares have the correct starting positions', () => {
   assert.equal(game.turn, 'white');
   assert.equal(game.selected, null);
   assert.equal(game.moveCount, 0);
+  assert.equal(game.gameType, 'human');
   assert.deepEqual(game.remainingTimeMs, { white: 3600000, black: 3600000 });
 });
 
@@ -264,8 +265,25 @@ test('pawn promotion supports all non-king choices and rejects invalid promotion
   assert.deepEqual(invalid.board[squareIndex('a7')], { color: 'white', type: 'pawn' });
 });
 
+
+test('computer can play a random legal move on its turn', () => {
+  const game = createGame({ gameType: 'computer', random: () => 0 });
+  play(game, 'e2', 'e4');
+
+  const legalMoves = game.getLegalMoves();
+  assert.ok(legalMoves.length > 0);
+  const expected = legalMoves[0];
+  const chosen = game.playRandomMove();
+
+  assert.equal(chosen.from, expected.from);
+  assert.equal(chosen.to, expected.to);
+  assert.equal(game.moveCount, 2);
+  assert.equal(game.turn, 'white');
+  assert.equal(game.error, null);
+});
+
 test('saved game state can be restored exactly, including move count and board', () => {
-  const game = createGame();
+  const game = createGame({ gameType: 'computer' });
   play(game, 'e2', 'e4');
   play(game, 'a7', 'a6');
   play(game, 'g1', 'f3');
@@ -275,6 +293,7 @@ test('saved game state can be restored exactly, including move count and board',
   restored.setState(savedState);
 
   assert.equal(restored.error, null);
+  assert.equal(restored.gameType, 'computer');
   assert.equal(restored.moveCount, savedState.moveCount);
   assert.equal(restored.turn, savedState.turn);
   assert.deepEqual(restored.board, savedState.board);
@@ -336,6 +355,7 @@ test('loaded timers continue from saved values without counting closed time', ()
 test('browser scripts render the board and update it when squares are clicked', () => {
   const squares = [];
   const turn = {};
+  const gameType = {};
   const moveCount = {};
   const whiteTimer = { dataset: {} };
   const blackTimer = { dataset: {} };
@@ -343,6 +363,8 @@ test('browser scripts render the board and update it when squares are clicked', 
   const storageFeedback = {};
   const saveButton = {};
   const loadButton = {};
+  const newGameButton = {};
+  const opponentSelect = { value: 'human' };
   const board = { append: square => squares.push(square) };
   const storage = {};
   const localStorage = {
@@ -360,6 +382,7 @@ test('browser scripts render the board and update it when squares are clicked', 
     querySelector: selector => ({
       '#board': board,
       '#turn': turn,
+      '#game-type': gameType,
       '#move-count': moveCount,
       '#timer-white': whiteTimer,
       '#timer-black': blackTimer,
@@ -367,6 +390,8 @@ test('browser scripts render the board and update it when squares are clicked', 
       '#storage-feedback': storageFeedback,
       '#save-game': saveButton,
       '#load-game': loadButton,
+      '#new-game': newGameButton,
+      '#opponent-select': opponentSelect,
     })[selector],
     createElement(tag) {
       assert.equal(tag, 'button');
@@ -383,7 +408,7 @@ test('browser scripts render the board and update it when squares are clicked', 
       };
     },
   };
-  for (const button of [saveButton, loadButton]) {
+  for (const button of [saveButton, loadButton, newGameButton]) {
     button.addEventListener = (event, listener) => {
       assert.equal(event, 'click');
       button.click = listener;
@@ -397,9 +422,14 @@ test('browser scripts render the board and update it when squares are clicked', 
   assert.equal(typeof timerCallback, 'function');
   assert.equal(squares.length, 64);
   assert.match(readFileSync(join(__dirname, 'index.html'), 'utf8'), /id="move-count"/);
+  assert.match(readFileSync(join(__dirname, 'index.html'), 'utf8'), /id="game-type"/);
+  assert.match(readFileSync(join(__dirname, 'index.html'), 'utf8'), /id="opponent-select"/);
+  assert.match(readFileSync(join(__dirname, 'index.html'), 'utf8'), />Nyt spil</);
   assert.match(readFileSync(join(__dirname, 'index.html'), 'utf8'), />Gem spil</);
   assert.match(readFileSync(join(__dirname, 'index.html'), 'utf8'), />Indlæs spil</);
   assert.equal(moveCount.textContent, 'Antal træk: 0');
+  assert.equal(gameType.textContent, 'Spiltype: To spillere');
+  assert.equal(opponentSelect.value, 'human');
   assert.equal(whiteTimer.textContent, '60:00');
   assert.equal(blackTimer.textContent, '60:00');
   assert.equal(squares.filter(square => square.textContent).length, 32);
@@ -449,4 +479,25 @@ test('browser scripts render the board and update it when squares are clicked', 
   squares[18].click();
   assert.equal(moveCount.textContent, 'Antal træk: 2');
   assert.equal(turn.textContent, 'Hvid i træk');
+
+  opponentSelect.value = 'computer';
+  newGameButton.click();
+  assert.equal(gameType.textContent, 'Spiltype: Mod computer');
+  assert.equal(opponentSelect.value, 'computer');
+  assert.equal(moveCount.textContent, 'Antal træk: 0');
+  assert.equal(turn.textContent, 'Hvid i træk');
+
+  squares[52].click();
+  squares[36].click();
+  assert.equal(moveCount.textContent, 'Antal træk: 2');
+  assert.equal(turn.textContent, 'Hvid i træk');
+
+  saveButton.click();
+  opponentSelect.value = 'human';
+  newGameButton.click();
+  assert.equal(gameType.textContent, 'Spiltype: To spillere');
+  loadButton.click();
+  assert.equal(gameType.textContent, 'Spiltype: Mod computer');
+  assert.equal(opponentSelect.value, 'computer');
 });
+

@@ -130,3 +130,30 @@ p {
   outline: 3px solid #151a16;
   outline-offset: -5px;
 }
+
+#game-type {
+  margin: 0;
+}
+
+.actions {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.actions label {
+  font-weight: 600;
+}
+
+.actions select {
+  border: 1px solid #5f7669;
+  border-radius: 0.4rem;
+  background: #273a33;
+  color: inherit;
+  padding: 0.45rem 0.6rem;
+  font: inherit;
+}
+
+.actions select:focus-visible {
+  outline: 2px solid #edb952;
+  outline-offset: 2px;
+}

@@ -14,6 +14,7 @@
       <h1>Skak</h1>
       <div>
         <p id="turn" role="status"></p>
+        <p id="game-type"></p>
         <p id="move-count">Antal træk: 0</p>
       </div>
     </header>
@@ -21,7 +22,13 @@
       <p class="timer" data-player="white">Hvid: <span id="timer-white">60:00</span></p>
       <p class="timer" data-player="black">Sort: <span id="timer-black">60:00</span></p>
     </div>
-    <div class="actions">
+    <div class="actions" aria-label="Spilindstillinger">
+      <label for="opponent-select">Modstander</label>
+      <select id="opponent-select">
+        <option value="human">Menneske</option>
+        <option value="computer">Computer</option>
+      </select>
+      <button id="new-game" type="button">Nyt spil</button>
       <button id="save-game" type="button">Gem spil</button>
       <button id="load-game" type="button">Indlæs spil</button>
     </div>
