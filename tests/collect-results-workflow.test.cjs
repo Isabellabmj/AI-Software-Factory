@@ -361,6 +361,80 @@ test('resumes Done after a lost PR response without reopening or acknowledging e
   assert.equal(pulls.length, 1);
 });
 
+test('accepts GitHub PR and label payloads only after successful validation', () => {
+  const plan = { action: 'pr', validation: { flagged: true } };
+  const pull = { number: 53, body: 'PR description', labels: [] };
+  const prepare = value => run('Prepare QA Transition', [value], { 'Plan Pull Request': plan })[0];
+  const expected = { ...plan, pullNumber: 53, needsFlag: true };
+  for (const value of [pull, response(pull, 201), response(JSON.stringify(pull), 201), { data: pull }]) {
+    assert.deepEqual(prepare(value), expected);
+  }
+  for (const value of [response(pull, 403), { number: '53' }, { number: 0 }, { body: 'invalid' }]) {
+    assert.throws(() => prepare(value));
+  }
+  const confirm = values => run('Confirm PR Validation', values, { 'Prepare QA Transition': expected });
+  const flagged = labels('bug', 'Flagged');
+  for (const values of [flagged, [response(flagged)], [response(JSON.stringify(flagged))], [{ data: flagged }]]) {
+    assert.deepEqual(confirm(values), [expected]);
+  }
+  for (const values of [[], [response([])], labels('bug'), [response(flagged, 403)],
+    [response('invalid')], [response([{ name: 'flagged' }])], [response([null])]]) {
+    assert.deepEqual(confirm(values), [{ action: 'retry' }]);
+  }
+});
+
+for (const scenario of ['new', 'reused', 'previously flagged']) {
+  test('runs AI Review once for a ' + scenario + ' PR before QA', () => {
+    const existing = scenario !== 'new';
+    const alreadyFlagged = scenario === 'previously flagged';
+    const stored = { ...dispatch, specification: '## Acceptance Criteria\nReject negative amounts.' };
+    const validation = { changed_files: 1, tests: ['passed'], flagged: true };
+    const pull = { number: 53, state: 'open',
+      body: alreadyFlagged ? '<!-- factory-runner-validation: ' + runId + ' flagged -->' : 'Original description',
+      labels: alreadyFlagged ? labels('bug', 'Flagged') : labels('bug'),
+      head: { ref: dispatch.branch, repo: { full_name: repository } },
+      base: { ref: 'main', repo: { full_name: repository } } };
+    let issueData = issue;
+    const visited = fixtureRun(stored, (name, url, body) => {
+      switch (name) {
+        case 'Get Runner Result': return response(result('Done', { validation }));
+        case 'Get Linked Issue':
+        case 'Refresh Linked Issue': return response(issueData);
+        case 'Get Issue Timeline':
+        case 'Refresh Issue Timeline': return response([building]);
+        case 'Find Existing Pull Requests': return response(existing ? [pull] : []);
+        case 'Compare Issue Branch': return response({ ahead_by: 1, files: [{}] });
+        case 'Create Pull Request': return { ...pull, body: body.body };
+        case 'Append Runner Validation': return response({ ...pull, body: body.body });
+        case 'Ensure Flagged Label': return response({}, 422);
+        case 'Flag Pull Request':
+          assert.ok(url.endsWith('/issues/53/labels'));
+          return labels('bug', 'Flagged');
+        case 'List PR Comments': return response([]);
+        case 'Read PR Files': return response([{ filename: 'amount.js', patch: '+return amount;' }]);
+        case 'Generate AI Review':
+          return response({ choices: [{ finish_reason: 'stop', message: { content: 'Check sign.' } }] });
+        case 'Post AI Review':
+          assert.ok(url.endsWith('/issues/53/comments'));
+          return response(body, 201);
+        case 'Update Issue Status':
+          issueData = { ...issue, labels: labels(...body.labels) };
+          return response(issueData);
+        case 'Acknowledge Runner Result': return response(result('Done', { validation, acknowledged: true }));
+        default: assert.fail('Unexpected step ' + name);
+      }
+    });
+    assert.equal(visited.includes('Create Pull Request'), !existing);
+    assert.equal(visited.includes('Append Runner Validation'), existing && !alreadyFlagged);
+    assert.equal(visited.includes('Flag Pull Request'), !alreadyFlagged);
+    const sequence = ['Run AI Review', 'Post AI Review', 'Update Issue Status',
+      'Acknowledge Runner Result', 'Mark Result Processed'];
+    assert.deepEqual(visited.filter(step => sequence.includes(step)), sequence);
+    assert.equal(stored.result_processed, true);
+    assert.deepEqual(issueData.labels, labels('bug', 'Your QA'));
+  });
+}
+
 test('records independent results and retries a missing Flagged label before QA', () => {
   const stored = { ...dispatch };
   const pulls = [];
