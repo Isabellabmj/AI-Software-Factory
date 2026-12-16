@@ -24,3 +24,5 @@ hvert forsøg uden ventetid mellem forsøg. For ældre kørsler bruges om muligt
 tiden fra oprettelse til seneste opdatering af den behandlede n8n-række (≈),
 som kan inkludere kø og afhentning. Opgaver med manglende tider udelades
 fra gennemsnittet.
+
+[Opsætning og opstart af Python Runner](runner/README.md)
