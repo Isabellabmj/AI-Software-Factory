@@ -140,7 +140,7 @@ test('reuses an existing same-repository PR and creates only for a branch with c
   assert.equal(compare({ ahead_by: 1 }).comparison, 'retry');
   const create = node('Create Pull Request').parameters;
   assert.equal(evaluate(create.url, done), 'https://api.github.com/repos/' + repository + '/pulls');
-  assert.deepEqual(JSON.parse(evaluate(create.body, done)), {
+  assert.deepEqual(JSON.parse(evaluate(create.jsonBody, done)), {
     title: 'Implement issue-18', head: 'issue-18', base: 'main', body: done.marker + '\n\n' + done.summary,
   });
   assert.throws(() => evaluate(create.url, done, {}, 32), /acquire the task lock/);
@@ -248,7 +248,8 @@ function walk(current, values, upstream, readHttp, visited, stored) {
       const { leftValue, rightValue } = step.parameters.conditions.conditions[0];
       output = evaluate(leftValue, input, upstream) === rightValue ? 0 : 1;
     } else if (step.type === 'n8n-nodes-base.httpRequest') {
-      const { url, body } = step.parameters;
+      const { url, contentType, jsonBody, body: rawBody } = step.parameters;
+      const body = contentType === 'json' ? jsonBody : rawBody;
       const reply = readHttp(current, url.startsWith('=') ? evaluate(url, input, upstream) : url,
         body ? JSON.parse(evaluate(body, input, upstream)) : undefined);
       if (reply === undefined) output = 1;
@@ -361,6 +362,18 @@ test('resumes Done after a lost PR response without reopening or acknowledging e
   assert.equal(pulls.length, 1);
 });
 
+test('writes that consume JSON responses avoid raw request streams in n8n 2.36.9', () => {
+  for (const name of ['Create Pull Request', 'Flag Pull Request', 'Generate AI Review', 'Post AI Review']) {
+    const params = node(name).parameters;
+    assert.equal(params.sendBody, true, name);
+    assert.equal(params.contentType, 'json', name);
+    assert.equal(params.specifyBody, 'json', name);
+    assert.ok(params.jsonBody, name);
+    assert.equal(params.options.response.response.fullResponse, true, name);
+    assert.equal(params.options.response.response.responseFormat, 'json', name);
+  }
+});
+
 test('accepts GitHub PR and label payloads only after successful validation', () => {
   const plan = { action: 'pr', validation: { flagged: true } };
   const pull = { number: 53, body: 'PR description', labels: [] };
@@ -369,7 +382,7 @@ test('accepts GitHub PR and label payloads only after successful validation', ()
   for (const value of [pull, response(pull, 201), response(JSON.stringify(pull), 201), { data: pull }]) {
     assert.deepEqual(prepare(value), expected);
   }
-  for (const value of [response(pull, 403), { number: '53' }, { number: 0 }, { body: 'invalid' }]) {
+  for (const value of [response({ _readableState: {}, socket: {} }, 201), response(pull, 403), { number: '53' }, { number: 0 }, { body: 'invalid' }]) {
     assert.throws(() => prepare(value));
   }
   const confirm = values => run('Confirm PR Validation', values, { 'Prepare QA Transition': expected });
@@ -378,7 +391,8 @@ test('accepts GitHub PR and label payloads only after successful validation', ()
     assert.deepEqual(confirm(values), [expected]);
   }
   for (const values of [[], [response([])], labels('bug'), [response(flagged, 403)],
-    [response('invalid')], [response([{ name: 'flagged' }])], [response([null])]]) {
+    [response({ _readableState: {}, _writableState: {} })], [response('invalid')],
+    [response([{ name: 'flagged' }])], [response([null])]]) {
     assert.deepEqual(confirm(values), [{ action: 'retry' }]);
   }
 });
