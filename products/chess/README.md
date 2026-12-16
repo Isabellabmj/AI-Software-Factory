@@ -6,6 +6,8 @@ To spillere deler samme computer. Hvid starter. Vælg en af dine brikker, og væ
 
 Brikkerne følger deres almindelige bevægelsesregler, inklusive rokade, en passant og bondeforvandling. Ved en bondeforvandling i browseren kan du vælge dronning, tårn, løber eller springer (ukendte valg bliver dronning). Ved et ulovligt træk vises en fejl, og du kan vælge et andet felt. Spillet viser skak og afsluttes ved skakmat eller pat.
 
+Du kan gemme spillet lokalt med knappen **Gem spil** og fortsætte senere med **Indlæs spil**. Der er én gemmeplads, så en ny gemning overskriver den forrige. Hvis der ikke findes en gemning, vises beskeden `Der findes ikke et gemt spil`.
+
 ## Automatiserede tests
 
 Brug Node.js 18 eller nyere. Kør fra workspace-roden:
@@ -14,4 +16,4 @@ Brug Node.js 18 eller nyere. Kør fra workspace-roden:
 node --test products/chess/game.test.js
 ```
 
-Testene dækker startpositioner, valg, alle briktypers bevægelser, erobring, turskifte, afvisning af ulovlige træk, rokade, en passant, bondeforvandling, skak, skakmat og pat. Grænsefladetesten kører browserens scripts med en simuleret DOM.
+Testene dækker startpositioner, valg, alle briktypers bevægelser, erobring, turskifte, afvisning af ulovlige træk, rokade, en passant, bondeforvandling, gem/indlæs, skak, skakmat og pat. Grænsefladetesten kører browserens scripts med en simuleret DOM.

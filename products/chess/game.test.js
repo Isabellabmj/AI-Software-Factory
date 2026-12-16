@@ -263,15 +263,46 @@ test('pawn promotion supports all non-king choices and rejects invalid promotion
   assert.deepEqual(invalid.board[squareIndex('a7')], { color: 'white', type: 'pawn' });
 });
 
+test('saved game state can be restored exactly, including move count and board', () => {
+  const game = createGame();
+  play(game, 'e2', 'e4');
+  play(game, 'a7', 'a6');
+  play(game, 'g1', 'f3');
+  const savedState = game.getState();
+
+  const restored = createGame();
+  restored.setState(savedState);
+
+  assert.equal(restored.error, null);
+  assert.equal(restored.moveCount, savedState.moveCount);
+  assert.equal(restored.turn, savedState.turn);
+  assert.deepEqual(restored.board, savedState.board);
+  assert.deepEqual(restored.getState(), savedState);
+});
+
 test('browser scripts render the board and update it when squares are clicked', () => {
   const squares = [];
   const turn = {};
   const moveCount = {};
   const error = {};
+  const storageFeedback = {};
+  const saveButton = {};
+  const loadButton = {};
   const board = { append: square => squares.push(square) };
+  const storage = {};
+  const localStorage = {
+    setItem(key, value) { storage[key] = String(value); },
+    getItem(key) { return Object.prototype.hasOwnProperty.call(storage, key) ? storage[key] : null; },
+  };
   const document = {
     querySelector: selector => ({
-      '#board': board, '#turn': turn, '#move-count': moveCount, '#move-error': error,
+      '#board': board,
+      '#turn': turn,
+      '#move-count': moveCount,
+      '#move-error': error,
+      '#storage-feedback': storageFeedback,
+      '#save-game': saveButton,
+      '#load-game': loadButton,
     })[selector],
     createElement(tag) {
       assert.equal(tag, 'button');
@@ -288,12 +319,21 @@ test('browser scripts render the board and update it when squares are clicked', 
       };
     },
   };
-  const context = createContext({ document });
+  for (const button of [saveButton, loadButton]) {
+    button.addEventListener = (event, listener) => {
+      assert.equal(event, 'click');
+      button.click = listener;
+    };
+  }
+
+  const context = createContext({ document, localStorage });
   for (const script of ['game.js', 'ui.js']) {
     runInContext(readFileSync(join(__dirname, script), 'utf8'), context, { filename: script });
   }
   assert.equal(squares.length, 64);
   assert.match(readFileSync(join(__dirname, 'index.html'), 'utf8'), /id="move-count"/);
+  assert.match(readFileSync(join(__dirname, 'index.html'), 'utf8'), />Gem spil</);
+  assert.match(readFileSync(join(__dirname, 'index.html'), 'utf8'), />Indlæs spil</);
   assert.equal(moveCount.textContent, 'Antal træk: 0');
   assert.equal(squares.filter(square => square.textContent).length, 32);
   const darkSquares = squares.flatMap((square, index) => square.classList.has('dark') ? [index] : []);
@@ -316,6 +356,24 @@ test('browser scripts render the board and update it when squares are clicked', 
   assert.equal(squares[32].attributes['aria-label'], 'a4, hvid bonde');
   assert.equal(moveCount.textContent, 'Antal træk: 1');
   assert.equal(turn.textContent, 'Sort i træk');
+  saveButton.click();
+  assert.equal(storageFeedback.textContent, 'Spillet er gemt');
+  assert.equal(typeof storage['chess-game-state'], 'string');
+
+  squares[9].click();
+  squares[17].click();
+  assert.equal(moveCount.textContent, 'Antal træk: 2');
+
+  loadButton.click();
+  assert.equal(storageFeedback.textContent, '');
+  assert.equal(moveCount.textContent, 'Antal træk: 1');
+  assert.equal(turn.textContent, 'Sort i træk');
+
+  delete storage['chess-game-state'];
+  loadButton.click();
+  assert.equal(storageFeedback.textContent, 'Der findes ikke et gemt spil');
+  assert.equal(moveCount.textContent, 'Antal træk: 1');
+
   squares[1].click();
   squares[18].click();
   assert.equal(moveCount.textContent, 'Antal træk: 2');
