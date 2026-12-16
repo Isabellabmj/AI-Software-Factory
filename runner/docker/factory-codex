@@ -14,8 +14,10 @@ fi
 test -z "$(find /model -mindepth 1 -maxdepth 1 ! -name responses.sock ! -name memory.sock -print)"
 test -S /model/responses.sock
 socat TCP4-LISTEN:8766,bind=127.0.0.1,reuseaddr,fork UNIX-CONNECT:/model/responses.sock &
-exec codex --ask-for-approval never exec --sandbox danger-full-access \
+exec codex exec -c 'approval_policy="never"' -c features.multi_agent=false --sandbox danger-full-access \
     --ignore-user-config --ephemeral --skip-git-repo-check \
+    -c 'developer_instructions="Use local tools to inspect and edit the actual workspace files and run tests before returning the structured result. Never report Done without verifying the edits on disk."' \
+    -c 'model_reasoning_effort="medium"' \
     -c web_search='"disabled"' \
     -c model_provider='"factory"' \
     -c model_providers.factory.name='"Factory model"' \

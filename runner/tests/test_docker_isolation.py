@@ -94,7 +94,8 @@ else:
                 b"Implement a clearSelection() method on the object returned by createGame in "
                 b"products/chess/game.js. It must clear the selected square and any current error "
                 b"while preserving the board, turn, status and move count. Edit only game.js. "
-                b"Run the local chess tests and return the structured result.",
+                b"Run node --test products/chess/game.test.js and return the structured result. "
+                b"For Done, questions and errors must both be empty arrays.",
                 read_result, 300,
             )
             self.assertEqual(result["status"], "Done")

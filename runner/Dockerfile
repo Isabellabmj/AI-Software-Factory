@@ -15,4 +15,5 @@ COPY runner/docker/model-relay.cjs runner/docker/memory-relay.cjs /usr/local/lib
 RUN sed -i 's/\r$//' /usr/local/bin/factory-import /usr/local/bin/factory-codex
 ENV HOME=/home/factory CODEX_HOME=/home/factory/.codex PATH=/opt/factory/bin:$PATH
 USER 10001:10001
+RUN mkdir -m 700 "$CODEX_HOME"
 WORKDIR /workspace

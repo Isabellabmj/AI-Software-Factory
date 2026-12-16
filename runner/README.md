@@ -42,7 +42,7 @@ Use a dedicated OpenAI project with usage alerts and a restricted API key allowi
 Start the trusted relay in a separate PowerShell session with `OPENAI_API_KEY` injected by your secret manager. Only the relay needs that key. Docker administrators can inspect its environment. Keep GitHub credentials in the Runner session only. Replace any previous local model relay before starting tasks.
 
 ```powershell
-$env:RUNNER_MODEL_NAME = "gpt-5.2-codex"  # example, match the Runner
+$env:RUNNER_MODEL_NAME = "gpt-5.3-codex"  # example, match the Runner
 docker --context desktop-linux run -d --name factory-model-relay --pull=never `
   --network bridge --cap-drop=ALL --security-opt=no-new-privileges `
   --user 0:0 --read-only --entrypoint node `
