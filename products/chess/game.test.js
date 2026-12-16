@@ -481,6 +481,9 @@ test('browser scripts render the board and update it when squares are clicked', 
   assert.equal(turn.textContent, 'Hvid i træk');
 
   opponentSelect.value = 'computer';
+  clock.now = 1500;
+  timerCallback();
+  assert.equal(opponentSelect.value, 'computer');
   newGameButton.click();
   assert.equal(gameType.textContent, 'Spiltype: Mod computer');
   assert.equal(opponentSelect.value, 'computer');

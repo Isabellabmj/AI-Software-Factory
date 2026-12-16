@@ -91,7 +91,6 @@ function render() {
   if (turnElement.textContent !== status) turnElement.textContent = status;
   const gameTypeLabel = 'Spiltype: ' + gameTypeText[game.gameType];
   if (gameTypeElement.textContent !== gameTypeLabel) gameTypeElement.textContent = gameTypeLabel;
-  if (opponentSelect.value !== game.gameType) opponentSelect.value = game.gameType;
   const error = game.error ?? '';
   if (errorElement.textContent !== error) errorElement.textContent = error;
   if (storageFeedbackElement.textContent !== storageFeedback) {
@@ -118,6 +117,10 @@ function render() {
   });
 }
 
+function syncOpponentSelectWithGameType() {
+  if (opponentSelect.value !== game.gameType) opponentSelect.value = game.gameType;
+}
+
 function saveGame() {
   try {
     if (typeof localStorage === 'undefined') throw new TypeError('storage unavailable');
@@ -139,6 +142,7 @@ function loadGame() {
       return;
     }
     game.setState(JSON.parse(savedState));
+    syncOpponentSelectWithGameType();
     storageFeedback = '';
     render();
     maybePlayComputerMove();
@@ -152,6 +156,7 @@ function loadGame() {
 function newGame() {
   const gameType = opponentSelect.value === 'computer' ? 'computer' : 'human';
   game = createGame({ gameType });
+  syncOpponentSelectWithGameType();
   storageFeedback = '';
   render();
   maybePlayComputerMove();
