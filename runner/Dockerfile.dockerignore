@@ -1,0 +1,8 @@
+**
+!runner/
+!runner/requirements.txt
+!runner/docker/
+!runner/docker/factory-import
+!runner/docker/factory-codex
+!runner/docker/model-relay.cjs
+!runner/docker/memory-relay.cjs

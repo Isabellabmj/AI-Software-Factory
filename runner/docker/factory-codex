@@ -1,0 +1,26 @@
+#!/bin/sh
+set -eu
+model=$1
+set --
+if test -S /model/memory.sock; then
+    socat TCP4-LISTEN:8767,bind=127.0.0.1,reuseaddr,fork UNIX-CONNECT:/model/memory.sock &
+    set -- -c 'mcp_servers.task_memory.url="http://127.0.0.1:8767/mcp"' \
+        -c 'mcp_servers.task_memory.enabled_tools=["search_past_tasks"]' \
+        -c 'mcp_servers.task_memory.required=false' \
+        -c 'mcp_servers.task_memory.tool_timeout_sec=45'
+else
+    test ! -e /model/memory.sock
+fi
+test -z "$(find /model -mindepth 1 -maxdepth 1 ! -name responses.sock ! -name memory.sock -print)"
+test -S /model/responses.sock
+socat TCP4-LISTEN:8766,bind=127.0.0.1,reuseaddr,fork UNIX-CONNECT:/model/responses.sock &
+exec codex exec -c 'approval_policy="never"' -c features.multi_agent=false --sandbox danger-full-access \
+    --ignore-user-config --ephemeral --skip-git-repo-check \
+    -c 'developer_instructions="Use local tools to inspect and edit the actual workspace files and run tests before returning the structured result. Never report Done without verifying the edits on disk."' \
+    -c 'model_reasoning_effort="medium"' \
+    -c web_search='"disabled"' \
+    -c model_provider='"factory"' \
+    -c model_providers.factory.name='"Factory model"' \
+    -c model_providers.factory.base_url='"http://127.0.0.1:8766/v1"' \
+    -c model_providers.factory.wire_api='"responses"' \
+    "$@" --model "$model" --output-schema /result/schema.json --output-last-message /result/result.json -

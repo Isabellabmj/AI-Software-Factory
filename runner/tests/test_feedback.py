@@ -1,3 +1,5 @@
+import io
+import tarfile
 import json
 from pathlib import Path
 import tempfile
@@ -37,7 +39,7 @@ class Feedback(unittest.TestCase):
         self.task = self.store.claim()
         self.commands = Mock()
         config = SimpleNamespace(state_dir=root, git_token="private-token", git_exe="git",
-                                 codex_exe="codex", codex_home=root, sandbox="mxc")
+                                 docker_exe="docker", model_volume="fixture", agent_image="fixture", model_name="fixture")
         self.develop = Development(config, self.commands)
         connection = patch("runner.feedback.HTTPSConnection")
         self.http = connection.start().return_value
@@ -52,7 +54,12 @@ class Feedback(unittest.TestCase):
         def invoke(args, *, name, **kwargs):
             if name == "Git checkout":
                 self.assertIn("refs/remotes/origin/issue-12", args)
+            if name == "Model socket volume lookup":
+                return 0, b'{"Driver":"local","Options":null}'
+            if name == "Docker image inspection":
+                return 0, b'{"Id":"fixture","Config":{}}'
             if name == "Codex":
+                self.assertIn("/usr/local/bin/factory-codex", args)
                 prompt = kwargs["data"].decode()
                 self.assertIn("Approved", prompt)
                 self.assertIn("PR #45", prompt)
@@ -61,9 +68,16 @@ class Feedback(unittest.TestCase):
                 self.assertEqual([c["body"] for c in comments], ["Keep the title", "Keep units", "Fix rounding"])
                 self.assertEqual(comments[-1]["path"], "price.py")
                 self.assertEqual(comments[-1]["original_line"], 17)
-                Path(args[args.index("--output-last-message") + 1]).write_text(json.dumps({
+            if name == "Docker result download":
+                data = json.dumps({
                     "status": "Question", "questions": ["Which precision?"], "summary": "Clarify", "errors": [],
-                }))
+                }).encode()
+                buffer = io.BytesIO()
+                with tarfile.open(fileobj=buffer, mode="w") as archive:
+                    member = tarfile.TarInfo("result.json")
+                    member.size = len(data)
+                    archive.addfile(member, io.BytesIO(data))
+                return 0, buffer.getvalue()
             return 0, b""
 
         self.commands.run.side_effect = invoke
