@@ -894,9 +894,9 @@
         "authentication": "predefinedCredentialType",
         "nodeCredentialType": "githubApi",
         "sendBody": true,
-        "contentType": "raw",
-        "rawContentType": "application/json",
-        "body": "={{ JSON.stringify({ title: \"Implement \" + $json.branch, head: $json.branch, base: \"main\", body: $json.prBody ?? $json.marker + \"\\n\\n\" + $json.summary }) }}",
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ title: \"Implement \" + $json.branch, head: $json.branch, base: \"main\", body: $json.prBody ?? $json.marker + \"\\n\\n\" + $json.summary }) }}",
         "options": {
           "redirect": {
             "redirect": {
@@ -1650,9 +1650,9 @@
         "authentication": "predefinedCredentialType",
         "nodeCredentialType": "githubApi",
         "sendBody": true,
-        "contentType": "raw",
-        "rawContentType": "application/json",
-        "body": "={{ JSON.stringify({ labels: [\"Flagged\"] }) }}",
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ labels: [\"Flagged\"] }) }}",
         "options": {
           "redirect": {
             "redirect": {
