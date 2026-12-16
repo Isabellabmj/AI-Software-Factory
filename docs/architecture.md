@@ -10,74 +10,45 @@ flowchart TD
 
     Human <-->|Human control| GitHub
 
-    subgraph N8N["n8n - Workflow Orchestration"]
-        Refine["Refine Task"]
-        Start["Start Task"]
-        Collect["Collect Results"]
-        Track["Track Pull Requests"]
-        Lock["Task Lock"]
-        Review["AI Review"]
-        Memory["Task Memory"]
-        MCP["MCP Server"]
-        Metrics["Metrics"]
-        Tables[("n8n Data Tables")]
-
-        Collect --> Review
-        Refine <--> Memory
-        MCP <--> Memory
-
-        Refine <--> Lock
-        Start <--> Lock
-        Track <--> Lock
-        Lock <--> Tables
-        Start --> Tables
-        Collect <--> Tables
-        Metrics --> Tables
-    end
+    N8N["n8n - Workflow Orchestration<br/>Refinement, Start Task, Collect Results<br/>Track PRs, Task Lock, AI Review<br/>Memory, MCP og Metrics"]
 
     GitHub <-->|GitHub API| N8N
 
     Neo4j[("Neo4j<br/>Vector and Graph Memory")]
-    Memory <--> Neo4j
+    Tables[("n8n Data Tables")]
+
+    N8N <--> Neo4j
+    N8N <--> Tables
 
     subgraph Host["Windows Host"]
         Runner["Python Runner<br/>Flask and Waitress"]
-        SQLite[("SQLite<br/>Task History")]
+        SQLite[("SQLite")]
 
         Runner <--> SQLite
 
         subgraph Docker["Docker Desktop"]
             Agent["Isolated Coding Agent<br/>Codex - No external network"]
-            Validation["Independent Test Container<br/>Python and Node.js"]
+            Tests["Independent Test Container"]
             Relay["Trusted Model Relay"]
-            MemoryRelay["Optional MCP Relay"]
+            MCP["Optional MCP Relay"]
 
-            Agent <-->|Unix socket| Relay
-            Agent <-->|Unix socket| MemoryRelay
+            Agent <--> Relay
+            Agent <--> MCP
         end
 
-        Runner <-->|Specification and result| Agent
-        Runner -->|Independent tests| Validation
-        Validation -->|Test results| Runner
+        Runner <--> Agent
+        Runner <--> Tests
     end
 
-    Start -->|Approved task - HTTP| Runner
-    Runner -->|Task result - HTTP| Collect
-    Metrics -->|Run history| Runner
-
+    N8N <-->|HTTP API| Runner
     Runner <-->|Clone and push| GitHub
+    MCP <-->|Authenticated MCP| N8N
 
-    MemoryRelay <-->|Authenticated MCP| MCP
+    OpenAI["OpenAI API<br/>Refinement and AI Review"]
+    Codex["OpenAI API<br/>GPT-5.3-Codex"]
 
-    subgraph AI["OpenAI API"]
-        Codex["GPT-5.3-Codex"]
-        ReviewModel["GPT-4o-mini"]
-        RefinementModel["Refinement Model"]
-    end
-
+    N8N <--> OpenAI
     Relay <--> Codex
-    Review <--> ReviewModel
-    Refine <--> RefinementModel
 
     classDef human fill:#F3E5F5,stroke:#8E24AA,color:#222
     classDef github fill:#E8EAF6,stroke:#3949AB,color:#222
@@ -88,8 +59,8 @@ flowchart TD
 
     class Human human
     class GitHub github
-    class Refine,Start,Collect,Track,Lock,Review,Memory,MCP,Metrics workflow
-    class Runner,Agent,Validation,Relay,MemoryRelay runner
+    class N8N workflow
+    class Runner,Agent,Tests,Relay,MCP runner
     class SQLite,Neo4j,Tables database
-    class Codex,ReviewModel,RefinementModel ai
+    class OpenAI,Codex ai
 ```
