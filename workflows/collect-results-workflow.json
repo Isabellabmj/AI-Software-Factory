@@ -930,7 +930,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const plan = $(\"Plan Pull Request\").itemMatching(0).json;\nconst pull = plan.existingPull ?? $input.first().json.body;\nif ((!Number.isSafeInteger(pull?.number) || pull.number < 1)) {\n  throw new Error(\"Missing pull request number\");\n}\nreturn [{ json: { ...plan, pullNumber: pull?.number,\n  needsFlag: Boolean(plan.validation?.flagged && !pull?.labels?.some(label => label.name === 'Flagged')),\n}, pairedItem: { item: 0 } }];"
+        "jsCode": "const plan = $(\"Plan Pull Request\").itemMatching(0).json;\nlet pull = plan.existingPull;\nif (!pull) {\n  const response = $input.first().json;\n  if (response.statusCode !== undefined && response.statusCode !== 201) {\n    throw new Error('Unexpected pull request creation status');\n  }\n  // A direct GitHub PR has its own body field containing the description.\n  pull = response.number !== undefined ? response : response.body ?? response.data;\n  if (typeof pull === 'string') {\n    try { pull = JSON.parse(pull); } catch { pull = null; }\n  }\n}\nif ((!Number.isSafeInteger(pull?.number) || pull.number < 1)) {\n  throw new Error(\"Missing pull request number\");\n}\nreturn [{ json: { ...plan, pullNumber: pull?.number,\n  needsFlag: Boolean(plan.validation?.flagged && !pull?.labels?.some(label => label.name === 'Flagged')),\n}, pairedItem: { item: 0 } }];"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -1686,7 +1686,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const plan = $(\"Prepare QA Transition\").itemMatching(0).json;\nconst response = $input.first().json;\nif (plan.needsFlag && (!Array.isArray(response.body) ||\n    !response.body.some(label => label.name === 'Flagged'))) return [{ json: { action: 'retry' } }];\nreturn [{ json: plan, pairedItem: { item: 0 } }];"
+        "jsCode": "const plan = $(\"Prepare QA Transition\").itemMatching(0).json;\nif (plan.needsFlag) {\n  const retry = [{ json: { action: 'retry' } }];\n  let flagged = false;\n  for (const { json: response } of $input.all()) {\n    if (response.statusCode !== undefined && response.statusCode !== 200) return retry;\n    let labels = response.body ?? response.data ?? response;\n    if (typeof labels === 'string') {\n      try { labels = JSON.parse(labels); } catch { return retry; }\n    }\n    // n8n can emit one item per label instead of a single array.\n    if (!Array.isArray(labels)) labels = [labels];\n    if (!labels.every(label => typeof label?.name === 'string')) return retry;\n    if (labels.some(label => label.name === 'Flagged')) flagged = true;\n  }\n  if (!flagged) return retry;\n}\nreturn [{ json: plan, pairedItem: { item: 0 } }];"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
