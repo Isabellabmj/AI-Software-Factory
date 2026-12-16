@@ -1,11 +1,68 @@
 'use strict';
 
 const opposite = color => color === 'white' ? 'black' : 'white';
+const playerColors = ['white', 'black'];
+const pieceTypes = ['king', 'queen', 'rook', 'bishop', 'knight', 'pawn'];
 const castlingStarts = {
   white: { king: 60, kingSideRook: 63, queenSideRook: 56 },
   black: { king: 4, kingSideRook: 7, queenSideRook: 0 },
 };
 const promotionTypes = ['queen', 'rook', 'bishop', 'knight'];
+
+function cloneCastlingRights(castlingRights) {
+  return {
+    white: {
+      kingSide: castlingRights.white.kingSide,
+      queenSide: castlingRights.white.queenSide,
+    },
+    black: {
+      kingSide: castlingRights.black.kingSide,
+      queenSide: castlingRights.black.queenSide,
+    },
+  };
+}
+
+function cloneBoard(position) {
+  return Array.from(position, piece => piece ? { ...piece } : null);
+}
+
+function isSquare(square) {
+  return Number.isInteger(square) && square >= 0 && square < 64;
+}
+
+function validateState(state) {
+  if (!state || typeof state !== 'object') return false;
+  if (!Array.isArray(state.board) || state.board.length !== 64) return false;
+  if (!playerColors.includes(state.turn) || !Number.isInteger(state.moveCount) || state.moveCount < 0) return false;
+
+  const kings = { white: 0, black: 0 };
+  for (const piece of state.board) {
+    if (piece === null) continue;
+    if (typeof piece !== 'object' || !playerColors.includes(piece.color) || !pieceTypes.includes(piece.type)) {
+      return false;
+    }
+    if (piece.type === 'king') kings[piece.color] += 1;
+  }
+  if (kings.white !== 1 || kings.black !== 1) return false;
+
+  const castlingRights = state.castlingRights;
+  if (!castlingRights || typeof castlingRights !== 'object') return false;
+  for (const color of playerColors) {
+    if (!castlingRights[color] || typeof castlingRights[color] !== 'object') return false;
+    if (typeof castlingRights[color].kingSide !== 'boolean' ||
+        typeof castlingRights[color].queenSide !== 'boolean') {
+      return false;
+    }
+  }
+
+  const enPassantSquares = [state.enPassantSquare, state.enPassantPawnSquare];
+  if (!(enPassantSquares.every(square => square === null) || enPassantSquares.every(isSquare))) return false;
+  if (state.enPassantPawnSquare !== null) {
+    const piece = state.board[state.enPassantPawnSquare];
+    if (!piece || piece.type !== 'pawn' || piece.color === state.turn) return false;
+  }
+  return true;
+}
 
 function followsMovement(board, from, to, attackOnly = false) {
   if (from === to) return false;
@@ -163,14 +220,14 @@ function positionStatus(board, state, turn) {
 }
 
 function createGame({ position, turn = 'white' } = {}) {
-  if (position && (position.length !== 64 || ['white', 'black'].some(color =>
+  if (position && (position.length !== 64 || playerColors.some(color =>
     position.filter(piece => piece?.color === color && piece.type === 'king').length !== 1))) {
     throw new TypeError('En position skal have 64 felter og én konge af hver farve.');
   }
   const backRank = ['rook', 'knight', 'bishop', 'queen', 'king', 'bishop', 'knight', 'rook'];
   const rank = (color, types) => types.map(type => ({ color, type }));
   const pawns = Array(8).fill('pawn');
-  const board = position ? Array.from(position, piece => piece ? { ...piece } : null) : [
+  const board = position ? cloneBoard(position) : [
     ...rank('black', backRank),
     ...rank('black', pawns),
     ...Array(32).fill(null),
@@ -194,6 +251,30 @@ function createGame({ position, turn = 'white' } = {}) {
     get moveCount() { return moveCount; },
     get status() { return status; },
     get error() { return error; },
+    getState() {
+      return {
+        board: cloneBoard(board),
+        moveCount,
+        turn,
+        castlingRights: cloneCastlingRights(state.castlingRights),
+        enPassantSquare: state.enPassantSquare,
+        enPassantPawnSquare: state.enPassantPawnSquare,
+      };
+    },
+    setState(nextState) {
+      if (!validateState(nextState)) throw new TypeError('Ugyldig spiltilstand.');
+      for (let square = 0; square < board.length; square += 1) {
+        board[square] = nextState.board[square] ? { ...nextState.board[square] } : null;
+      }
+      moveCount = nextState.moveCount;
+      turn = nextState.turn;
+      state.castlingRights = cloneCastlingRights(nextState.castlingRights);
+      state.enPassantSquare = nextState.enPassantSquare;
+      state.enPassantPawnSquare = nextState.enPassantPawnSquare;
+      selected = null;
+      status = positionStatus(board, state, turn);
+      error = null;
+    },
     selectSquare(index, promotion = 'queen') {
       error = null;
       if (status === 'checkmate' || status === 'stalemate') {

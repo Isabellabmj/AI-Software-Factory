@@ -17,7 +17,12 @@
         <p id="move-count">Antal træk: 0</p>
       </div>
     </header>
+    <div class="actions">
+      <button id="save-game" type="button">Gem spil</button>
+      <button id="load-game" type="button">Indlæs spil</button>
+    </div>
     <p id="move-error" role="alert"></p>
+    <p id="storage-feedback" role="status" aria-live="polite"></p>
     <div id="board" role="group" aria-label="Skakbræt"></div>
     <p>Vælg en af dine brikker, og vælg derefter et tomt felt eller en modstanders brik.</p>
   </main>

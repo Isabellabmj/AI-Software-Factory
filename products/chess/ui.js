@@ -5,6 +5,10 @@ const boardElement = document.querySelector('#board');
 const turnElement = document.querySelector('#turn');
 const moveCountElement = document.querySelector('#move-count');
 const errorElement = document.querySelector('#move-error');
+const saveButton = document.querySelector('#save-game');
+const loadButton = document.querySelector('#load-game');
+const storageFeedbackElement = document.querySelector('#storage-feedback');
+const gameStorageKey = 'chess-game-state';
 const pieces = {
   king: ['♚', 'konge'],
   queen: ['♛', 'dronning'],
@@ -14,6 +18,7 @@ const pieces = {
   pawn: ['♟', 'bonde'],
 };
 const colors = { white: 'Hvid', black: 'Sort' };
+let storageFeedback = '';
 
 function choosePromotion() {
   if (typeof prompt !== 'function') return 'queen';
@@ -59,6 +64,9 @@ function render() {
   if (turnElement.textContent !== status) turnElement.textContent = status;
   const error = game.error ?? '';
   if (errorElement.textContent !== error) errorElement.textContent = error;
+  if (storageFeedbackElement.textContent !== storageFeedback) {
+    storageFeedbackElement.textContent = storageFeedback;
+  }
   const moveCountText = 'Antal træk: ' + game.moveCount;
   if (moveCountElement.textContent !== moveCountText) moveCountElement.textContent = moveCountText;
   game.board.forEach((piece, index) => {
@@ -71,5 +79,36 @@ function render() {
     square.setAttribute('aria-pressed', String(game.selected === index));
   });
 }
+
+function saveGame() {
+  try {
+    if (typeof localStorage === 'undefined') throw new TypeError('storage unavailable');
+    localStorage.setItem(gameStorageKey, JSON.stringify(game.getState()));
+    storageFeedback = 'Spillet er gemt';
+  } catch {
+    storageFeedback = 'Kunne ikke gemme spillet';
+  }
+  render();
+}
+
+function loadGame() {
+  try {
+    if (typeof localStorage === 'undefined') throw new TypeError('storage unavailable');
+    const savedState = localStorage.getItem(gameStorageKey);
+    if (savedState === null) {
+      storageFeedback = 'Der findes ikke et gemt spil';
+      render();
+      return;
+    }
+    game.setState(JSON.parse(savedState));
+    storageFeedback = '';
+  } catch {
+    storageFeedback = 'Kunne ikke indlæse spillet';
+  }
+  render();
+}
+
+saveButton.addEventListener('click', saveGame);
+loadButton.addEventListener('click', loadGame);
 
 render();
