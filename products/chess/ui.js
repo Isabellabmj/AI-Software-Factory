@@ -1,14 +1,16 @@
 'use strict';
 
-const game = createGame();
 const boardElement = document.querySelector('#board');
 const turnElement = document.querySelector('#turn');
+const gameTypeElement = document.querySelector('#game-type');
 const moveCountElement = document.querySelector('#move-count');
 const whiteTimerElement = document.querySelector('#timer-white');
 const blackTimerElement = document.querySelector('#timer-black');
 const errorElement = document.querySelector('#move-error');
 const saveButton = document.querySelector('#save-game');
 const loadButton = document.querySelector('#load-game');
+const newGameButton = document.querySelector('#new-game');
+const opponentSelect = document.querySelector('#opponent-select');
 const storageFeedbackElement = document.querySelector('#storage-feedback');
 const gameStorageKey = 'chess-game-state';
 const pieces = {
@@ -20,6 +22,11 @@ const pieces = {
   pawn: ['♟', 'bonde'],
 };
 const colors = { white: 'Hvid', black: 'Sort' };
+const gameTypeText = {
+  human: 'To spillere',
+  computer: 'Mod computer',
+};
+let game = createGame();
 let storageFeedback = '';
 
 function formatTime(milliseconds) {
@@ -41,12 +48,20 @@ function choosePromotion() {
   return promotions[(choice ?? '').trim().toLowerCase()] ?? 'queen';
 }
 
+function maybePlayComputerMove() {
+  if (game.gameType !== 'computer' || game.turn !== 'black') return;
+  if (game.status !== 'active' && game.status !== 'check') return;
+  game.playRandomMove();
+  render();
+}
+
 const squares = game.board.map((_, index) => {
   const square = document.createElement('button');
   square.type = 'button';
   square.className = 'square';
   if ((Math.floor(index / 8) + index % 8) % 2 !== 0) square.classList.add('dark');
   square.addEventListener('click', () => {
+    if (game.gameType === 'computer' && game.turn === 'black') return;
     let promotion = 'queen';
     if (game.selected !== null) {
       const selectedPiece = game.board[game.selected];
@@ -57,6 +72,7 @@ const squares = game.board.map((_, index) => {
     }
     game.selectSquare(index, promotion);
     render();
+    maybePlayComputerMove();
   });
   boardElement.append(square);
   return square;
@@ -73,6 +89,8 @@ function render() {
       colors[game.timeoutLoser === 'white' ? 'black' : 'white'] + ' vinder.',
   }[game.status];
   if (turnElement.textContent !== status) turnElement.textContent = status;
+  const gameTypeLabel = 'Spiltype: ' + gameTypeText[game.gameType];
+  if (gameTypeElement.textContent !== gameTypeLabel) gameTypeElement.textContent = gameTypeLabel;
   const error = game.error ?? '';
   if (errorElement.textContent !== error) errorElement.textContent = error;
   if (storageFeedbackElement.textContent !== storageFeedback) {
@@ -99,6 +117,10 @@ function render() {
   });
 }
 
+function syncOpponentSelectWithGameType() {
+  if (opponentSelect.value !== game.gameType) opponentSelect.value = game.gameType;
+}
+
 function saveGame() {
   try {
     if (typeof localStorage === 'undefined') throw new TypeError('storage unavailable');
@@ -120,15 +142,29 @@ function loadGame() {
       return;
     }
     game.setState(JSON.parse(savedState));
+    syncOpponentSelectWithGameType();
     storageFeedback = '';
+    render();
+    maybePlayComputerMove();
+    return;
   } catch {
     storageFeedback = 'Kunne ikke indlæse spillet';
   }
   render();
 }
 
+function newGame() {
+  const gameType = opponentSelect.value === 'computer' ? 'computer' : 'human';
+  game = createGame({ gameType });
+  syncOpponentSelectWithGameType();
+  storageFeedback = '';
+  render();
+  maybePlayComputerMove();
+}
+
 saveButton.addEventListener('click', saveGame);
 loadButton.addEventListener('click', loadGame);
+newGameButton.addEventListener('click', newGame);
 
 setInterval(() => {
   game.tick();
@@ -136,3 +172,4 @@ setInterval(() => {
 }, 250);
 
 render();
+maybePlayComputerMove();
