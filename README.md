@@ -1,11 +1,33 @@
 # AI-Software-Factory
 En AI-drevet softwarefabrik der anvender n8n, GitHub og en coding agent til at automatisere softwareudvikling med menneskelig kontrol og godkendelse.
 
-[Opsætning og test af Start Task Workflow](docs/start-task-workflow.md)
+## Exam Deliverables
 
-[Opsætning og test af Collect Results Workflow](docs/collect-results-workflow.md)
+- [n8n Workflows](workflows/)
+- [Python Runner](runner/)
+- [Architecture Diagram](docs/architecture.md)
+- [Task Lifecycle Diagram](docs/task-lifecycle.md)
+- [Specification Template](docs/specification-template.md)
+- [AI Refinement Prompt](workflows/refine-task-workflow.json)
 
-[Opgavehukommelse i Neo4j](docs/task-memory.md)
+### Completed Tasks
+
+| Task | Issue | Pull Request |
+| --- | --- | --- |
+| Calculator | [#1](../../issues/1) | [#13](../../pull/13) |
+| Special Movement Rules | [#52](../../issues/52) | [#53](../../pull/53) |
+| Save and Load Game | [#55](../../issues/55) | [#56](../../pull/56) |
+| Game Timer | [#58](../../issues/58) | [#59](../../pull/59) |
+| Easy Computer Opponent | [#60](../../issues/60) | [#61](../../pull/61) |
+
+Rapporten afleveres separat i WISEflow.
+
+## Opsætning og dokumentation
+
+- [Opsætning og test af Start Task Workflow](docs/start-task-workflow.md)
+- [Opsætning og test af Collect Results Workflow](docs/collect-results-workflow.md)
+- [Opgavehukommelse i Neo4j](docs/task-memory.md)
+- [Opsætning og opstart af Python Runner](runner/README.md)
 
 ## Opgavestatistik
 
@@ -25,4 +47,3 @@ tiden fra oprettelse til seneste opdatering af den behandlede n8n-række (≈),
 som kan inkludere kø og afhentning. Opgaver med manglende tider udelades
 fra gennemsnittet.
 
-[Opsætning og opstart af Python Runner](runner/README.md)
